@@ -12,9 +12,11 @@ layout of the hand-made "Foglio N" Inkscape sheets:
   * each photo is fitted so its SHORT side is exactly 100 mm
     (final size 100 x 133.4 mm, i.e. 3:4 portrait)
   * landscape photos are rotated 90 deg into the portrait slots
-  * BLEED: every photo extends 2 mm (default, --bleed) past the cut line on
-    all sides, so cutting errors never leave a white edge; dashed cut guides
-    are drawn on the pages (--no-cut-lines to hide them)
+  * BLEED: generated ONLY at the photo corners - every photo gets 4 small
+    GENERATED wedges (2 mm by default, --bleed) that extend past its corners,
+    filled with the photo's own corner colour, so cutting errors at the
+    corners never leave a white edge while the real photo stays intact
+    (--no-cut-lines hides the dashed cut guides)
   * 10 mm gutter between the two columns, photos flush with the page edges
     (identical to the manual SVG sheets)
 
@@ -67,9 +69,11 @@ PAGE_W_MM = 210.0                 # A4 width
 PAGE_H_MM = 297.0                 # A4 height
 SLOT_W_MM = 100.0                 # FINAL photo short side (after cutting)
 SLOT_H_MM = 133.4                 # FINAL photo long side (short side * 4 / 3)
-BLEED_DEFAULT_MM = 2.0            # image extends this far past the cut line
-# With 4 photos of 100 mm short side, 2 * (100 + 2*bleed) must fit in 210 mm:
-MAX_BLEED_MM = (PAGE_W_MM - 2 * SLOT_W_MM) / 4.0     # 2.5 mm
+BLEED_DEFAULT_MM = 2.0            # generated corner bleed (see layout())
+# The bleed is generated ONLY at the 4 photo corners (small wedges), so the
+# photos just need to leave room for them: 2 photos of 100 mm leave a 10 mm
+# gap -> max wedge of 5 mm per side before adjacent wedges would overlap.
+MAX_BLEED_MM = (PAGE_W_MM - 2 * SLOT_W_MM) / 2.0     # 5.0 mm
 MAX_PER_PAGE = 4
 
 # Cut-guide style (light grey dashed rectangle on the cut line)
@@ -79,26 +83,56 @@ CUT_LINE_DASH_MM = 1.6
 
 
 def layout(bleed_mm: float):
-    """Return (printed_rects, cut_rects) for the 4 slots, as (x, y, w, h).
+    """Return (photo_rects, cut_rects) for the 4 slots, as (x, y, w, h).
 
-    * printed_rects: where the photo image is placed.  It extends `bleed_mm`
-      beyond the final cut size on every side (the bleed), so a cutting error
-      of up to `bleed_mm` never leaves a white edge on the photo.
-    * cut_rects:     the final 100 x 133.4 mm photo area - cut exactly here.
+    * photo_rects: where the REAL photo is placed, exactly 100 x 133.4 mm
+      (the final cut size).  It is inset by `bleed_mm` from the page edges so
+      the generated corner bleed fits on the paper.
+    * cut_rects:   identical to photo_rects - the cut guides run along the
+      real photo edges.
+
+    The BLEED itself is NOT part of the photo: it is a small GENERATED wedge
+    at each of the 4 corners, extending `bleed_mm` past the corner (filled
+    with the photo's corner colour).  Cutting errors of up to `bleed_mm` at
+    the corners therefore never show a white edge, while the real photo is
+    never cropped or stretched.
     """
-    pr_w = SLOT_W_MM + 2 * bleed_mm
-    pr_h = SLOT_H_MM + 2 * bleed_mm
-    col_x = (0.0, PAGE_W_MM - pr_w)         # left column, right column
-    row_y = (0.0, PAGE_H_MM - pr_h)         # top row, bottom row
-    printed = [
-        (col_x[0], row_y[0], pr_w, pr_h),   # top-left
-        (col_x[1], row_y[0], pr_w, pr_h),   # top-right
-        (col_x[0], row_y[1], pr_w, pr_h),   # bottom-left
-        (col_x[1], row_y[1], pr_w, pr_h),   # bottom-right
+    col_x = (bleed_mm, PAGE_W_MM - bleed_mm - SLOT_W_MM)   # left, right column
+    row_y = (bleed_mm, PAGE_H_MM - bleed_mm - SLOT_H_MM)   # top, bottom row
+    photo = [
+        (col_x[0], row_y[0], SLOT_W_MM, SLOT_H_MM),   # top-left
+        (col_x[1], row_y[0], SLOT_W_MM, SLOT_H_MM),   # top-right
+        (col_x[0], row_y[1], SLOT_W_MM, SLOT_H_MM),   # bottom-left
+        (col_x[1], row_y[1], SLOT_W_MM, SLOT_H_MM),   # bottom-right
     ]
-    cuts = [(x + bleed_mm, y + bleed_mm, SLOT_W_MM, SLOT_H_MM)
-            for x, y, _, _ in printed]
-    return printed, cuts
+    return photo, photo
+
+
+def corner_wedges(cx: float, cy: float, cw: float, ch: float, b: float):
+    """The 4 generated corner-bleed triangles (mm) of the photo rect
+    (cx, cy, cw, ch): each is a right triangle extending `b` mm outward from
+    its corner, in the order top-left, top-right, bottom-left, bottom-right.
+    Returns an empty list when b == 0.
+    """
+    if b <= 0:
+        return []
+    return [
+        [(cx, cy), (cx - b, cy), (cx, cy - b)],
+        [(cx + cw, cy), (cx + cw + b, cy), (cx + cw, cy - b)],
+        [(cx, cy + ch), (cx - b, cy + ch), (cx, cy + ch + b)],
+        [(cx + cw, cy + ch), (cx + cw + b, cy + ch), (cx + cw, cy + ch + b)],
+    ]
+
+
+def corner_colors(img, w: int, h: int):
+    """Sample the 4 corner colours of a fitted photo image (TL, TR, BL, BR)."""
+    patch = max(2, min(w, h) // 200)
+
+    def avg(x0, y0):
+        # average the corner patch by downscaling it to a single pixel
+        return img.crop((x0, y0, x0 + patch, y0 + patch)).resize((1, 1)).getpixel((0, 0))
+
+    return [avg(0, 0), avg(w - patch, 0), avg(0, h - patch), avg(w - patch, h - patch)]
 
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
 HEIC_EXTENSIONS = {".heic", ".heif"}
@@ -161,14 +195,14 @@ def xml_escape(text: str) -> str:
 # ---------------------------------------------------------------------------
 def image_tag(path: Path, landscape: bool, sx: float, sy: float, sw: float, sh: float,
               rotate_dir: str) -> str:
-    """One <image> element placed in the printed slot at (sx, sy, sw, sh).
+    """One <image> element placed in the slot at (sx, sy, sw, sh).
 
     Portrait photos are placed directly; landscape photos are rotated 90 deg
     so their long side becomes vertical.  `preserveAspectRatio="xMidYMid
     slice"` centre-crops photos whose aspect ratio is not 3:4, so nothing is
-    ever distorted and the short side stays 100 mm after cutting.  The image
-    fills the whole printed rect, i.e. it bleeds past the cut line by the
-    configured bleed amount.
+    ever distorted and the short side stays 100 mm after cutting.  The photo
+    fills exactly the final 100 x 133.4 mm area - the bleed is generated
+    separately at the corners.
 
     The rotated placement formulas reproduce the numbers found in the manual
     sheets (foglio3/4.svg use rotate(90) with x=sy, y=-(sx+100);
@@ -193,6 +227,29 @@ def image_tag(path: Path, landscape: bool, sx: float, sy: float, sw: float, sh: 
     )
 
 
+def photo_corner_colors(path: Path, landscape: bool, rotate_dir: str, sample_w: int = 200):
+    """The 4 corner colours (TL, TR, BL, BR) of the fitted photo, used to fill
+    the generated bleed wedges so the bleed looks like the photo continues."""
+    img = load_photo(path)
+    if landscape:
+        img = img.rotate(-90 if rotate_dir == "cw" else 90, expand=True)
+    sample_h = round(sample_w * SLOT_H_MM / SLOT_W_MM)
+    img = ImageOps.fit(img, (sample_w, sample_h), Image.LANCZOS,
+                       centering=(0.5, 0.5))
+    colors = corner_colors(img, sample_w, sample_h)
+    img.close()
+    return colors
+
+
+def wedge_tags(cx: float, cy: float, cw: float, ch: float, colors, b: float) -> str:
+    """The 4 generated corner-bleed triangles as <polygon> elements."""
+    tags = []
+    for (wx, wy, wz), color in zip(corner_wedges(cx, cy, cw, ch, b), colors):
+        points = " ".join(f"{x:g},{y:g}" for x, y in (wx, wy, wz))
+        tags.append(f'    <polygon points="{points}" fill="#{color[0]:02x}{color[1]:02x}{color[2]:02x}"/>\n')
+    return "".join(tags)
+
+
 def cut_guide_tag(cx: float, cy: float, cw: float, ch: float) -> str:
     """A light-grey dashed rectangle marking exactly where to cut."""
     return (
@@ -205,12 +262,15 @@ def cut_guide_tag(cx: float, cy: float, cw: float, ch: float) -> str:
 def build_svg(page: list[tuple[Path, bool]], out_svg: Path, rotate_dir: str,
               bleed_mm: float, cut_lines: bool) -> None:
     """Write an A4 SVG page with the photos of `page` in the corner slots."""
-    printed, cuts = layout(bleed_mm)
+    rects, _ = layout(bleed_mm)
     tags = []
-    for (sx, sy, sw, sh), (photo, landscape) in zip(printed, page):
+    for (sx, sy, sw, sh), (photo, landscape) in zip(rects, page):
         tags.append(image_tag(photo, landscape, sx, sy, sw, sh, rotate_dir))
+        if bleed_mm > 0:
+            colors = photo_corner_colors(photo, landscape, rotate_dir)
+            tags.append(wedge_tags(sx, sy, sw, sh, colors, bleed_mm))
     if cut_lines:
-        for (cx, cy, cw, ch), (photo, _landscape) in zip(cuts, page):
+        for (cx, cy, cw, ch), (photo, _landscape) in zip(rects, page):
             tags.append(cut_guide_tag(cx, cy, cw, ch))
 
     svg = (
@@ -256,25 +316,32 @@ def _render_page_pdf(page: list[Path], rotate_dir: str, dpi: int,
     mm_to_px = dpi / 25.4
     page_w = round(PAGE_W_MM * mm_to_px)
     page_h = round(PAGE_H_MM * mm_to_px)
-    printed, cuts = layout(bleed_mm)
+    rects, _ = layout(bleed_mm)
     to_px = lambda v: round(v * mm_to_px)
 
     canvas = Image.new("RGB", (page_w, page_h), "white")
-    for (sx, sy, sw, sh), photo in zip(printed, page):
+    draw = ImageDraw.Draw(canvas)
+
+    for (sx, sy, sw, sh), photo in zip(rects, page):
         img = load_photo(photo)
         if img.width > img.height:          # landscape -> rotate into portrait slot
             img = img.rotate(-90 if rotate_dir == "cw" else 90, expand=True)
         img = ImageOps.fit(img, (to_px(sw), to_px(sh)), Image.LANCZOS,
                            centering=(0.5, 0.5))
+        # generated corner bleed: small wedges filled with the photo's corner
+        # colours (the real photo itself is never cropped or stretched)
+        if bleed_mm > 0:
+            colors = corner_colors(img, img.width, img.height)
+            for (wx, wy, wz), color in zip(corner_wedges(sx, sy, sw, sh, bleed_mm), colors):
+                draw.polygon([(to_px(x), to_px(y)) for x, y in (wx, wy, wz)], fill=color)
         canvas.paste(img, (to_px(sx), to_px(sy)))
         img.close()
 
     if cut_lines:
-        draw = ImageDraw.Draw(canvas)
         gray = (154, 154, 154)
         dash_px = max(1, round(CUT_LINE_DASH_MM * mm_to_px))
         width_px = max(1, round(CUT_LINE_WIDTH_MM * mm_to_px))
-        for (cx, cy, cw, ch), _photo in zip(cuts, page):
+        for (cx, cy, cw, ch), _photo in zip(rects, page):
             _draw_dashed_rect(draw, to_px(cx), to_px(cy), to_px(cx + cw), to_px(cy + ch),
                               dash_px, dash_px, width_px, gray)
     buf = io.BytesIO()
@@ -378,9 +445,12 @@ def parse_args(argv):
                              "matching photo printers; lower it with --dpi 600 "
                              "if the PDF gets too large)")
     parser.add_argument("--bleed", type=float, default=BLEED_DEFAULT_MM,
-                        help=f"bleed in mm: the image extends this far past the "
-                             f"cut line on every side, so cutting errors never "
-                             f"leave a white edge (default: {BLEED_DEFAULT_MM:g}, "
+                        help=f"generated corner bleed in mm: at every photo "
+                             f"corner a small GENERATED wedge extends this far "
+                             f"past the edge (filled with the photo's corner "
+                             f"colour), so cutting errors at the corners never "
+                             f"leave a white edge - the real photo is never "
+                             f"cropped or stretched (default: {BLEED_DEFAULT_MM:g}, "
                              f"max: {MAX_BLEED_MM:g})")
     parser.add_argument("--no-cut-lines", action="store_true",
                         help="do not draw the dashed cut guides on the pages")
@@ -400,8 +470,9 @@ def main(argv=None) -> int:
         return 1
     if not 0.0 <= args.bleed <= MAX_BLEED_MM:
         print(f"ERROR: --bleed must be between 0 and {MAX_BLEED_MM:g} mm "
-              f"(4 photos of {SLOT_W_MM:g} mm short side leave room for at most "
-              f"{MAX_BLEED_MM:g} mm of bleed on each side).", file=sys.stderr)
+              f"(the 4 photos of {SLOT_W_MM:g} mm short side leave room for "
+              f"corner wedges of at most {MAX_BLEED_MM:g} mm before adjacent "
+              f"wedges overlap).", file=sys.stderr)
         return 1
 
     in_dir = Path(args.input).expanduser().resolve()

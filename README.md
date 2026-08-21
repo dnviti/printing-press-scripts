@@ -13,9 +13,11 @@ Builds A4 print pages from a folder of photos, exactly like the hand-made
 - **4 photos per page**, one in each corner
 - every photo fitted so its **short side is 100 mm** (final size 100 × 133.4 mm, 3:4)
 - landscape photos are **rotated 90°** into the portrait slots
-- **BLEED**: every photo extends **2 mm** past the cut line on all sides
-  (`--bleed`), so cutting errors never leave a white edge; dashed **cut guides**
-  are drawn on the pages (`--no-cut-lines` to hide them)
+- **CORNER BLEED (generated)**: at every photo corner a small **generated wedge**
+  extends **2 mm** past the edge (`--bleed`), filled with the photo's own corner
+  colour, so cutting errors at the corners never leave a white edge — the real
+  photo is never cropped or stretched
+- dashed **cut guides** are drawn on the pages (`--no-cut-lines` to hide them)
 - 10 mm gutter between the two columns, photos flush with the page edges
 - EXIF camera orientation is honoured
 
@@ -60,7 +62,7 @@ python create_photo_pages.py [INPUT_FOLDER] [options]
 | `--overwrite` | rebuild pages whose `Foglio N` folder already exists |
 | `--no-pdf` | do not write the combined PDF (a PDF is generated automatically) |
 | `--dpi N` | resolution of the PDF pages (default **1200**, matching printers; use `--dpi 600` if the PDF gets too large) |
-| `--bleed N` | bleed in mm — the image extends this far past the cut line on every side (default **2**, max 2.5) |
+| `--bleed N` | **generated corner bleed** in mm — a small wedge at each photo corner, filled with the photo's corner colour (default **2**, max 5) |
 | `--no-cut-lines` | do not draw the dashed cut guides on the pages |
 
 ## Examples
