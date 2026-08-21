@@ -10,8 +10,11 @@ layout of the hand-made "Foglio N" Inkscape sheets:
   * A4 page (210 x 297 mm)
   * 4 photos per page, one in each corner
   * each photo is fitted so its SHORT side is exactly 100 mm
-    (slot size 100 x 133.4 mm, i.e. 3:4 portrait)
+    (final size 100 x 133.4 mm, i.e. 3:4 portrait)
   * landscape photos are rotated 90 deg into the portrait slots
+  * BLEED: every photo extends 2 mm (default, --bleed) past the cut line on
+    all sides, so cutting errors never leave a white edge; dashed cut guides
+    are drawn on the pages (--no-cut-lines to hide them)
   * 10 mm gutter between the two columns, photos flush with the page edges
     (identical to the manual SVG sheets)
 
@@ -52,31 +55,50 @@ import urllib.parse
 from pathlib import Path
 
 try:
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageDraw, ImageOps
     HAS_PIL = True
 except ImportError:  # pragma: no cover
     HAS_PIL = False
 
 # ---------------------------------------------------------------------------
-# Page geometry (millimetres) - matches the manual SVG sheets
+# Page geometry (millimetres)
 # ---------------------------------------------------------------------------
 PAGE_W_MM = 210.0                 # A4 width
 PAGE_H_MM = 297.0                 # A4 height
-SLOT_W_MM = 100.0                 # photo short side
-SLOT_H_MM = 133.4                 # photo long side (short side * 4 / 3)
-GUTTER_X_MM = PAGE_W_MM - 2 * SLOT_W_MM        # 10 mm between the columns
-SLOT_Y_BOTTOM = PAGE_H_MM - SLOT_H_MM          # 163.6 mm -> bottom edge = 297
+SLOT_W_MM = 100.0                 # FINAL photo short side (after cutting)
+SLOT_H_MM = 133.4                 # FINAL photo long side (short side * 4 / 3)
+BLEED_DEFAULT_MM = 2.0            # image extends this far past the cut line
+# With 4 photos of 100 mm short side, 2 * (100 + 2*bleed) must fit in 210 mm:
+MAX_BLEED_MM = (PAGE_W_MM - 2 * SLOT_W_MM) / 4.0     # 2.5 mm
+MAX_PER_PAGE = 4
 
-COL_X = (0.0, SLOT_W_MM + GUTTER_X_MM)         # left column, right column
-# (x, y) of each corner slot, in the order photos are placed on a page:
-# 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
-SLOTS = (
-    (COL_X[0], 0.0),
-    (COL_X[1], 0.0),
-    (COL_X[0], SLOT_Y_BOTTOM),
-    (COL_X[1], SLOT_Y_BOTTOM),
-)
-MAX_PER_PAGE = len(SLOTS)                      # 4
+# Cut-guide style (light grey dashed rectangle on the cut line)
+CUT_LINE_STROKE = "#9a9a9a"
+CUT_LINE_WIDTH_MM = 0.2
+CUT_LINE_DASH_MM = 1.6
+
+
+def layout(bleed_mm: float):
+    """Return (printed_rects, cut_rects) for the 4 slots, as (x, y, w, h).
+
+    * printed_rects: where the photo image is placed.  It extends `bleed_mm`
+      beyond the final cut size on every side (the bleed), so a cutting error
+      of up to `bleed_mm` never leaves a white edge on the photo.
+    * cut_rects:     the final 100 x 133.4 mm photo area - cut exactly here.
+    """
+    pr_w = SLOT_W_MM + 2 * bleed_mm
+    pr_h = SLOT_H_MM + 2 * bleed_mm
+    col_x = (0.0, PAGE_W_MM - pr_w)         # left column, right column
+    row_y = (0.0, PAGE_H_MM - pr_h)         # top row, bottom row
+    printed = [
+        (col_x[0], row_y[0], pr_w, pr_h),   # top-left
+        (col_x[1], row_y[0], pr_w, pr_h),   # top-right
+        (col_x[0], row_y[1], pr_w, pr_h),   # bottom-left
+        (col_x[1], row_y[1], pr_w, pr_h),   # bottom-right
+    ]
+    cuts = [(x + bleed_mm, y + bleed_mm, SLOT_W_MM, SLOT_H_MM)
+            for x, y, _, _ in printed]
+    return printed, cuts
 
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
 HEIC_EXTENSIONS = {".heic", ".heif"}
@@ -137,14 +159,16 @@ def xml_escape(text: str) -> str:
 # ---------------------------------------------------------------------------
 # SVG page generation
 # ---------------------------------------------------------------------------
-def image_tag(path: Path, landscape: bool, sx: float, sy: float, rotate_dir: str) -> str:
-    """One <image> element placed in the slot whose top-left is (sx, sy).
+def image_tag(path: Path, landscape: bool, sx: float, sy: float, sw: float, sh: float,
+              rotate_dir: str) -> str:
+    """One <image> element placed in the printed slot at (sx, sy, sw, sh).
 
-    Portrait photos are placed directly (the 3:4 slot fits them exactly).
-    Landscape photos are rotated 90 deg so their long side becomes vertical.
-    `preserveAspectRatio="xMidYMid slice"` centre-crops photos whose aspect
-    ratio is not 3:4, so nothing is ever distorted and the short side stays
-    100 mm.
+    Portrait photos are placed directly; landscape photos are rotated 90 deg
+    so their long side becomes vertical.  `preserveAspectRatio="xMidYMid
+    slice"` centre-crops photos whose aspect ratio is not 3:4, so nothing is
+    ever distorted and the short side stays 100 mm after cutting.  The image
+    fills the whole printed rect, i.e. it bleeds past the cut line by the
+    configured bleed amount.
 
     The rotated placement formulas reproduce the numbers found in the manual
     sheets (foglio3/4.svg use rotate(90) with x=sy, y=-(sx+100);
@@ -154,26 +178,40 @@ def image_tag(path: Path, landscape: bool, sx: float, sy: float, rotate_dir: str
     href = xml_escape(href)
     if landscape:
         if rotate_dir == "cw":        # rotate(90): original top ends up on the right
-            x, y = sy, -(sx + SLOT_W_MM)
+            x, y = sy, -(sx + sw)
             transform = ' transform="rotate(90)"'
         else:                         # rotate(-90): original top ends up on the left
-            x, y = -(sy + SLOT_H_MM), sx
+            x, y = -(sy + sh), sx
             transform = ' transform="rotate(-90)"'
         return (
-            f'    <image x="{x:g}" y="{y:g}" width="{SLOT_H_MM:g}" height="{SLOT_W_MM:g}"'
+            f'    <image x="{x:g}" y="{y:g}" width="{sh:g}" height="{sw:g}"'
             f' preserveAspectRatio="xMidYMid slice" xlink:href="{href}"{transform}/>\n'
         )
     return (
-        f'    <image x="{sx:g}" y="{sy:g}" width="{SLOT_W_MM:g}" height="{SLOT_H_MM:g}"'
+        f'    <image x="{sx:g}" y="{sy:g}" width="{sw:g}" height="{sh:g}"'
         f' preserveAspectRatio="xMidYMid slice" xlink:href="{href}"/>\n'
     )
 
 
-def build_svg(page: list[tuple[Path, bool]], out_svg: Path, rotate_dir: str) -> None:
+def cut_guide_tag(cx: float, cy: float, cw: float, ch: float) -> str:
+    """A light-grey dashed rectangle marking exactly where to cut."""
+    return (
+        f'    <rect x="{cx:g}" y="{cy:g}" width="{cw:g}" height="{ch:g}"'
+        f' fill="none" stroke="{CUT_LINE_STROKE}" stroke-width="{CUT_LINE_WIDTH_MM:g}"'
+        f' stroke-dasharray="{CUT_LINE_DASH_MM:g} {CUT_LINE_DASH_MM:g}"/>\n'
+    )
+
+
+def build_svg(page: list[tuple[Path, bool]], out_svg: Path, rotate_dir: str,
+              bleed_mm: float, cut_lines: bool) -> None:
     """Write an A4 SVG page with the photos of `page` in the corner slots."""
+    printed, cuts = layout(bleed_mm)
     tags = []
-    for (sx, sy), (photo, landscape) in zip(SLOTS, page):
-        tags.append(image_tag(photo, landscape, sx, sy, rotate_dir))
+    for (sx, sy, sw, sh), (photo, landscape) in zip(printed, page):
+        tags.append(image_tag(photo, landscape, sx, sy, sw, sh, rotate_dir))
+    if cut_lines:
+        for (cx, cy, cw, ch), (photo, _landscape) in zip(cuts, page):
+            tags.append(cut_guide_tag(cx, cy, cw, ch))
 
     svg = (
         '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
@@ -190,35 +228,63 @@ def build_svg(page: list[tuple[Path, bool]], out_svg: Path, rotate_dir: str) -> 
 # ---------------------------------------------------------------------------
 # PDF page generation
 # ---------------------------------------------------------------------------
-def _render_page_pdf(page: list[Path], rotate_dir: str, dpi: int) -> tuple[bytes, int, int]:
+def _draw_dashed_rect(draw, x0, y0, x1, y1, dash, gap, width, color):
+    """Draw a dashed rectangle (coordinates in pixels) with ImageDraw."""
+    def dashes(a0, a1, fixed):
+        pos = a0
+        on = True
+        while pos < a1:
+            end = min(pos + (dash if on else gap), a1)
+            if on:                       # yield only the dash segments
+                yield fixed, pos, fixed, end
+            pos = end
+            on = not on
+
+    for x, y0_, x2, y2_ in dashes(y0, y1, x0):       # left edge
+        draw.line([(x, y0_), (x2, y2_)], fill=color, width=width)
+    for x, y0_, x2, y2_ in dashes(y0, y1, x1):       # right edge
+        draw.line([(x, y0_), (x2, y2_)], fill=color, width=width)
+    for y, x0_, y2, x2_ in dashes(x0, x1, y0):       # top edge
+        draw.line([(x0_, y), (x2_, y2)], fill=color, width=width)
+    for y, x0_, y2, x2_ in dashes(x0, x1, y1):       # bottom edge
+        draw.line([(x0_, y), (x2_, y2)], fill=color, width=width)
+
+
+def _render_page_pdf(page: list[Path], rotate_dir: str, dpi: int,
+                     bleed_mm: float, cut_lines: bool) -> tuple[bytes, int, int]:
     """Raster one A4 page at `dpi` and return it as JPEG bytes."""
     mm_to_px = dpi / 25.4
     page_w = round(PAGE_W_MM * mm_to_px)
     page_h = round(PAGE_H_MM * mm_to_px)
-    slot_w = round(SLOT_W_MM * mm_to_px)
-    slot_h = round(SLOT_H_MM * mm_to_px)
-    gutter = page_w - 2 * slot_w
-    col_x = (0, slot_w + gutter)
-    slot_y_bottom = page_h - slot_h
-    slot_positions = ((col_x[0], 0), (col_x[1], 0),
-                      (col_x[0], slot_y_bottom), (col_x[1], slot_y_bottom))
+    printed, cuts = layout(bleed_mm)
+    to_px = lambda v: round(v * mm_to_px)
 
     canvas = Image.new("RGB", (page_w, page_h), "white")
-    for (px, py), photo in zip(slot_positions, page):
+    for (sx, sy, sw, sh), photo in zip(printed, page):
         img = load_photo(photo)
         if img.width > img.height:          # landscape -> rotate into portrait slot
             img = img.rotate(-90 if rotate_dir == "cw" else 90, expand=True)
-        img = ImageOps.fit(img, (slot_w, slot_h), Image.LANCZOS,
+        img = ImageOps.fit(img, (to_px(sw), to_px(sh)), Image.LANCZOS,
                            centering=(0.5, 0.5))
-        canvas.paste(img, (px, py))
+        canvas.paste(img, (to_px(sx), to_px(sy)))
         img.close()
+
+    if cut_lines:
+        draw = ImageDraw.Draw(canvas)
+        gray = (154, 154, 154)
+        dash_px = max(1, round(CUT_LINE_DASH_MM * mm_to_px))
+        width_px = max(1, round(CUT_LINE_WIDTH_MM * mm_to_px))
+        for (cx, cy, cw, ch), _photo in zip(cuts, page):
+            _draw_dashed_rect(draw, to_px(cx), to_px(cy), to_px(cx + cw), to_px(cy + ch),
+                              dash_px, dash_px, width_px, gray)
     buf = io.BytesIO()
     canvas.save(buf, "JPEG", quality=95)     # high quality for printing
     canvas.close()
     return buf.getvalue(), page_w, page_h
 
 
-def build_pdf(pages: list[list[Path]], out_pdf: Path, rotate_dir: str, dpi: int) -> None:
+def build_pdf(pages: list[list[Path]], out_pdf: Path, rotate_dir: str, dpi: int,
+              bleed_mm: float, cut_lines: bool) -> None:
     """Write a single multi-page A4 PDF with all the generated pages.
 
     Each page is a full-page raster at `dpi` (1200 by default, matching
@@ -247,7 +313,7 @@ def build_pdf(pages: list[list[Path]], out_pdf: Path, rotate_dir: str, dpi: int)
                 % (kids, n))
 
         for i, page in enumerate(pages):
-            jpeg, w, h = _render_page_pdf(page, rotate_dir, dpi)
+            jpeg, w, h = _render_page_pdf(page, rotate_dir, dpi, bleed_mm, cut_lines)
             contents = b"q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q" % (page_w_pt, page_h_pt)
 
             offsets[page_obj(i)] = f.tell()
@@ -311,6 +377,13 @@ def parse_args(argv):
                         help="resolution of the PDF pages (default: 1200, "
                              "matching photo printers; lower it with --dpi 600 "
                              "if the PDF gets too large)")
+    parser.add_argument("--bleed", type=float, default=BLEED_DEFAULT_MM,
+                        help=f"bleed in mm: the image extends this far past the "
+                             f"cut line on every side, so cutting errors never "
+                             f"leave a white edge (default: {BLEED_DEFAULT_MM:g}, "
+                             f"max: {MAX_BLEED_MM:g})")
+    parser.add_argument("--no-cut-lines", action="store_true",
+                        help="do not draw the dashed cut guides on the pages")
     return parser.parse_args(argv)
 
 
@@ -324,6 +397,11 @@ def main(argv=None) -> int:
     if not 1 <= args.per_page <= MAX_PER_PAGE:
         print(f"ERROR: --per-page must be between 1 and {MAX_PER_PAGE} "
               f"(only the 4 corner slots are defined).", file=sys.stderr)
+        return 1
+    if not 0.0 <= args.bleed <= MAX_BLEED_MM:
+        print(f"ERROR: --bleed must be between 0 and {MAX_BLEED_MM:g} mm "
+              f"(4 photos of {SLOT_W_MM:g} mm short side leave room for at most "
+              f"{MAX_BLEED_MM:g} mm of bleed on each side).", file=sys.stderr)
         return 1
 
     in_dir = Path(args.input).expanduser().resolve()
@@ -424,13 +502,15 @@ def main(argv=None) -> int:
         m = FOGLIO_RE.match(folder.name)
         number = int(m.group(1)) if m else next_number()
         svg_path = folder / f"foglio{number}.svg"
-        build_svg(page, svg_path, args.rotate)
+        build_svg(page, svg_path, args.rotate, args.bleed, not args.no_cut_lines)
         print(f"{action:7s} {folder}  ({len(page)} photos, {svg_path.name})")
 
     if not args.no_pdf and pages:
         pdf_path = out_dir / "stampe.pdf"
-        build_pdf(page_dests, pdf_path, args.rotate, args.dpi)
-        print(f"made  {pdf_path}  ({len(pages)} page(s), {args.dpi} dpi)")
+        build_pdf(page_dests, pdf_path, args.rotate, args.dpi, args.bleed,
+                  not args.no_cut_lines)
+        print(f"made  {pdf_path}  ({len(pages)} page(s), {args.dpi} dpi, "
+              f"bleed {args.bleed:g} mm)")
 
     print("done.")
     return 0
