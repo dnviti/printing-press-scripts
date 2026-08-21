@@ -1,0 +1,13 @@
+# printing-press-scripts: this repository tracks ONLY scripts, documentation
+# and automation. Everything else (photos, images, assets, generated pages,
+# the bundled portable Python, PDFs) is deliberately excluded below.
+
+# Ignore everything...
+/*
+
+# ...except these:
+!/.gitignore
+!/*.py
+!/*.bat
+!README.md
+!/*.md
