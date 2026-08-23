@@ -7,9 +7,23 @@ the working folder and are excluded via `.gitignore`).
 ## mtg_deck_images.py
 
 Downloads card images for an **mtgprint-format deck list** from
-[Scryfall](https://scryfall.com/docs/api) and upscales them 4× with the
+[Scryfall](https://scryfall.com/docs/api), upscales them 4× with the
 locally installed **Upscayl** CLI (`upscayl-bin.exe`, the Real-ESRGAN backend
-that ships with Upscayl). The result is a folder of print-ready card images.
+that ships with Upscayl), and finally writes two print PDFs, both rasterized
+at **1200 dpi**:
+
+- **`stampe.pdf`** — every NORMAL card instance (deck line × quantity —
+  repeated cards and qty > 1 included), 9 per A4 sheet (3×3), with a
+  **generated ~1 mm bleed ring** around every card (the card's own edge
+  colours are mirrored outward, so cutting errors never show paper white) and
+  a small **dashed corner cut-mark** at each card corner — sharp 90° L's
+  placed *outside* the bleed, so when you cut with a press + die the marks
+  never fall inside the cut.
+- **`stampe-dfc.pdf`** — the **double-faced cards** on dedicated
+  complementary sheets: all fronts, then all backs. The back sheets mirror the
+  **grid** left-right (back position 3 ↔ front position 1, …) while the images
+  stay straight, so turning the back sheet over and gluing it under the front
+  sheet lines every back up with its own front.
 
 Deck list format — one card per line:
 
@@ -32,9 +46,12 @@ Output layout (`--out DIR`, default `<deck>_images` next to the deck):
 ```text
 images/000_Adrix and Nev, Twincasters.png    original 744×1040 PNG from Scryfall
 upscaled/000_Adrix and Nev, Twincasters.png  Upscayl output (4×, print-ready)
+stampe.pdf                                   normal cards, 9 per A4 sheet, 1200 dpi
+stampe-dfc.pdf                               double-faced cards (front/back sheets)
 ```
 
-Only the Python standard library is required (no pip installs).
+Downloads/upscaling need only the Python standard library; the PDF step
+additionally needs Pillow: `pip install pillow`.
 
 ### Usage
 
@@ -54,14 +71,39 @@ python mtg_deck_images.py DECK.txt [options]
 | `--faces all\|front` | which faces of multi-faced cards to download (default `all`) |
 | `--workers N` | parallel image downloads (default 6) |
 | `--force` | re-download and re-upscale everything |
+| `--no-pdf` | do not write the print PDFs (written automatically otherwise) |
+| `--dpi N` | PDF resolution (default **1200**; use `--dpi 600` if the PDF gets too large) |
+| `--bleed MM` | generated bleed ring around every card, mirrored from the card's edge colours (default **1**; `0` disables) |
+| `--gap MM` | space between cards so bleed + corner marks fit (default auto: ~6.3 mm with the default bleed) |
+| `--no-cut-lines` | do not draw the dashed corner cut-marks on the sheets |
 | `--dry-run` | resolve every card and print the plan, download nothing |
 
 ### Notes
 
 - **One image per unique card** (a card printed 4× still downloads once); the
   quantity is shown in the console summary — set the copy count at print time.
+- **Errors go to `errors.log`**: every problem with a card (unparsed line,
+  unresolved card, missing image, failed download, missing upscaled output) is
+  printed and also appended, timestamped, to `<out>/errors.log` — check that
+  file after a run to see exactly which cards failed.
 - **Re-run safe**: already-downloaded images are skipped and only still-missing
   upscaled images are sent to Upscayl; `--force` redoes everything.
+- **All instances are in the PDF**: every deck line counts its quantity, so a
+  card listed twice or with qty > 1 appears that many times in `stampe.pdf`.
+  Downloads/upscaling stay deduplicated (one image per unique card) — only the
+  PDF repeats the images.
+- **Double-faced cards live in their own PDF (`stampe-dfc.pdf`)**: all DFC
+  fronts on their sheets, then all backs on matching sheets. The back sheets
+  mirror the **grid left-right** (back position 3 ↔ front position 1, …) while
+  the back images stay **straight** — print both, turn the back sheet over and
+  glue it under the front sheet, and every back lands exactly under its own
+  front, reading correctly.
+- **Bleed + cut marks never enter the cut**: a ~1 mm generated bleed ring
+  around every card extends the card's own edge colours (mirrored outward), so
+  a cutting error up to ~1 mm never shows paper white. At every card corner a
+  short dashed L is drawn in the gap *between* cards, beyond the bleed — cutting
+  exactly on the card outline never crosses a mark. The L corners are sharp
+  90° angles — no rounded corners anywhere.
 - Upscayl is auto-detected at `C:\Program Files\Upscayl\resources\bin\`; set
   `UPSCAYL_BIN` or pass `--upscayl` if it lives elsewhere.
 - Other bundled Upscayl models: `realesrgan-x4plus` is *not* shipped — the
@@ -80,6 +122,9 @@ python mtg_deck_images.py my-deck.txt --no-upscale
 
 # Upscale 4x with a sharper model, into a custom folder
 python mtg_deck_images.py my-deck.txt --out "D:\print" --model ultrasharp-4x
+
+# Skip Upscayl; PDF still generated from the original images
+python mtg_deck_images.py my-deck.txt --no-upscale --no-pdf
 ```
 
 ## create_photo_pages.py

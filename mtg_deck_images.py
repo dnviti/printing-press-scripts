@@ -27,8 +27,27 @@ Output layout (``--out DIR``, default ``<deck>_images`` next to the deck)::
 
     DIR/images/000_Adrix and Nev, Twincasters.png    original 744x1040 PNG
     DIR/upscaled/000_Adrix and Nev, Twincasters.png  Upscayl output (4x)
+    DIR/stampe.pdf                                   normal cards, 9 per A4 sheet, 1200 dpi
+    DIR/stampe-dfc.pdf                               double-faced cards (front/back sheets)
+    DIR/errors.log                                   every card/download error, timestamped
 
-Only the Python standard library is required — no pip installs.
+The PDF ("stampe.pdf") contains every INSTANCE of every NORMAL card in the
+deck list (deck line x quantity, so repeated cards and qty > 1 are all
+included), 9 per A4 sheet (3x3 grid).  Around every card a generated ~1 mm
+bleed ring is drawn: the card's own edge colours are mirrored outward, so
+cutting errors at the card edge never show paper white.  At every card corner
+a small dashed L-shaped cut mark is drawn strictly OUTSIDE the bleed (sharp
+90-degree corners, never rounded) — the marks never enter the cut area.
+
+Double-faced cards get their OWN PDF ("stampe-dfc.pdf") with dedicated
+complementary sheets: all fronts on one group of sheets, all backs on a
+matching group.  The back sheets mirror the GRID left-right (back position 3
+<-> front position 1, etc.) while keeping the images straight, so when the
+back sheet is turned over and glued under the front sheet every back lines up
+with its own front and reads correctly.
+
+Downloads/upscaling need only the Python standard library; the PDF step
+additionally needs Pillow (``pip install pillow``).
 
 Re-run safe: images already downloaded are skipped and only the still-missing
 upscaled images are sent to Upscayl (``--force`` redoes everything).
@@ -38,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import io
 import json
 import os
 import re
@@ -69,6 +89,54 @@ UPSCAYL_CANDIDATES = [
 ]
 DEFAULT_MODEL = "ultramix-balanced-4x"   # bundled with Upscayl (see --model)
 DEFAULT_SCALE = 4
+ERROR_LOG_NAME = "errors.log"            # dedicated file for card/download errors
+
+# --- cards PDF (9 cards per A4 sheet, rasterized at 1200 dpi) ---
+PAGE_W_MM = 210.0                        # A4
+PAGE_H_MM = 297.0
+CARD_W_MM = 63.5                         # MTG card size
+CARD_H_MM = 88.9
+CARDS_PER_PAGE = 9                       # 3x3 grid
+BLEED_MM = 1.0                           # generated bleed ring around every card (--bleed)
+MARK_OFF_MM = 0.4                        # cut marks sit OUTSIDE the bleed, this far from its edge
+MARK_LEN_MM = 1.5                        # corner mark arm length (sharp 90° L, not rounded)
+MARK_DASH_MM = 1.6                       # dash on/off length
+MARK_WIDTH_MM = 0.2
+MARK_COLOR = (154, 154, 154)             # light grey, same as create_photo_pages.py
+DEFAULT_DPI = 1200
+
+
+def _default_gap_mm(bleed_mm: float) -> float:
+    """Space between cards: two opposing bleed rings + two corner marks + slack,
+    so no mark ever touches a neighbouring card or its bleed."""
+    return 2 * (bleed_mm + MARK_OFF_MM + MARK_LEN_MM) + 0.5
+
+# ---------------------------------------------------------------------------
+# Error logging (console + dedicated file)
+# ---------------------------------------------------------------------------
+_error_log: Path | None = None
+_error_lock = threading.Lock()
+
+
+def init_error_log(path: Path | None) -> None:
+    """Choose where card/download errors are recorded; None = console only."""
+    global _error_log
+    _error_log = path
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"\n=== run {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
+
+
+def log_error(msg: str) -> None:
+    """Print an error message and append it (timestamped) to errors.log."""
+    print(msg)
+    path = _error_log
+    if path is None:
+        return
+    with _error_lock:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
 
 # <qty> <name> (<set>) <number> — set code may contain digits (2x2),
 # collector numbers may be non-numeric (plst: EXO-38) or star-suffixed (276★).
@@ -115,7 +183,7 @@ def read_deck_list(path: Path) -> list[DeckEntry]:
             continue
         m = LINE_RE.match(line)
         if not m:
-            print(f"  [warn] line {lineno}: cannot parse: {line!r}")
+            log_error(f"  [warn] line {lineno}: cannot parse: {line!r}")
             continue
         qty, name, set_code, number = m.groups()
         entries.append(DeckEntry(int(qty), name.strip(), set_code, number))
@@ -180,7 +248,7 @@ def api_get(url: str) -> dict | None:
                 return None  # 400 etc.: not retryable
         except (urllib.error.URLError, TimeoutError, OSError):
             time.sleep(2.0 * (attempt + 1))
-    print(f"  [error] request failed after {MAX_RETRIES} tries: {url}")
+    log_error(f"  [error] request failed after {MAX_RETRIES} tries: {url}")
     return None
 
 
@@ -243,7 +311,7 @@ def card_image_jobs(card: dict, index: int, width: int, faces: str) -> list[tupl
             jobs.append((f"{base}_{label}{_image_ext(url)}", url))
         else:
             label = "front" if i == 0 else "back"
-            print(f"  [warn] no image for {card['name']} ({label} face)")
+            log_error(f"  [warn] no image for {card['name']} ({label} face)")
     return jobs
 
 
@@ -275,7 +343,7 @@ def download_one(job: tuple[str, str, Path], force: bool) -> bool:
             if attempt == MAX_RETRIES - 1 or (
                 isinstance(e, urllib.error.HTTPError) and e.code < 500
             ):
-                print(f"  fail  {fname}: {e}")
+                log_error(f"  fail  {fname}: {e}")
                 return False
             time.sleep(2.0 * (attempt + 1))
     return False
@@ -342,9 +410,9 @@ def upscale(images_dir: Path, upscaled_dir: Path, bin_path: Path, models_dir: Pa
     with open(log_path, "w", encoding="utf-8") as log:
         proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
     if proc.returncode != 0:
-        print(f"upscayl failed (exit {proc.returncode}) — see {log_path}")
+        log_error(f"upscayl failed (exit {proc.returncode}) — see {log_path}")
         shutil.rmtree(pending, ignore_errors=True)
-        sys.exit(1)
+        return len(todo)   # every pending image is missing
 
     moved = missing = 0
     for img in todo:
@@ -354,11 +422,262 @@ def upscale(images_dir: Path, upscaled_dir: Path, bin_path: Path, models_dir: Pa
             moved += 1
         else:
             missing += 1
-            print(f"  [warn] no upscaled output for {img.name}")
+            log_error(f"  [warn] no upscaled output for {img.name}")
     shutil.rmtree(pending, ignore_errors=True)
     tail = f" ({missing} missing)" if missing else ""
     print(f"Upscaled {moved} image(s) -> {upscaled_dir}{tail}")
     return missing
+
+
+# ---------------------------------------------------------------------------
+# Cards PDF (9 cards per A4 sheet, rasterized at the requested dpi)
+# ---------------------------------------------------------------------------
+try:
+    from PIL import Image, ImageDraw
+    HAS_PIL = True
+except ImportError:  # pragma: no cover
+    HAS_PIL = False
+
+
+def natural_key(name: str):
+    """Sort '10_x.png' after '9_x.png' (natural order)."""
+    return [int(part) if part.isdigit() else part.lower()
+            for part in re.split(r"(\d+)", name)]
+
+
+def _dashed_line(draw, x0, y0, x1, y1, dash, gap, width, color):
+    """Draw a dashed horizontal or vertical segment (pixel coordinates)."""
+    vertical = x0 == x1
+    lo, hi = (min(y0, y1), max(y0, y1)) if vertical else (min(x0, x1), max(x0, x1))
+    fixed = x0 if vertical else y0
+    pos, on = lo, True
+    while pos < hi:
+        stop = min(pos + (dash if on else gap), hi)
+        if on:
+            if vertical:
+                draw.line([(fixed, pos), (fixed, stop)], fill=color, width=width)
+            else:
+                draw.line([(pos, fixed), (stop, fixed)], fill=color, width=width)
+        pos, on = stop, not on
+
+
+def _corner_marks(draw, cx, cy, cw, ch, off, arm, dash, width, color):
+    """Dashed L-shaped marks at the 4 card corners, strictly OUTSIDE the card
+    rectangle (cx, cy, cw, ch) so they never cross into the cut area.  The L
+    joints are sharp 90-degree corners (not rounded)."""
+    # top-left
+    _dashed_line(draw, cx - off - arm, cy - off, cx - off, cy - off, dash, dash, width, color)
+    _dashed_line(draw, cx - off, cy - off - arm, cx - off, cy - off, dash, dash, width, color)
+    # top-right
+    _dashed_line(draw, cx + cw + off, cy - off, cx + cw + off + arm, cy - off, dash, dash, width, color)
+    _dashed_line(draw, cx + cw + off, cy - off - arm, cx + cw + off, cy - off, dash, dash, width, color)
+    # bottom-left
+    _dashed_line(draw, cx - off - arm, cy + ch + off, cx - off, cy + ch + off, dash, dash, width, color)
+    _dashed_line(draw, cx - off, cy + ch + off, cx - off, cy + ch + off + arm, dash, dash, width, color)
+    # bottom-right
+    _dashed_line(draw, cx + cw + off, cy + ch + off, cx + cw + off + arm, cy + ch + off, dash, dash, width, color)
+    _dashed_line(draw, cx + cw + off, cy + ch + off, cx + cw + off, cy + ch + off + arm, dash, dash, width, color)
+
+
+def _paste_bleed(canvas, img, x0, y0, cw, ch, b):
+    """Generate the ~1mm bleed ring around a card by mirroring the card's own
+    edge rows/columns outward (corners: both axes).  The card image itself is
+    never cropped or stretched — only a generated ring is added around it, so
+    a cutting error of up to `b` px at the card edge never shows paper white."""
+    if b <= 0:
+        return
+    x1, y1 = x0 + cw, y0 + ch
+    flip_v, flip_h = Image.FLIP_TOP_BOTTOM, Image.FLIP_LEFT_RIGHT
+    # side bands
+    canvas.paste(img.crop((0, 0, cw, b)).transpose(flip_v), (x0, y0 - b))        # top
+    canvas.paste(img.crop((0, ch - b, cw, ch)).transpose(flip_v), (x0, y1))      # bottom
+    canvas.paste(img.crop((0, 0, b, ch)).transpose(flip_h), (x0 - b, y0))        # left
+    canvas.paste(img.crop((cw - b, 0, cw, ch)).transpose(flip_h), (x1, y0))      # right
+    # corner squares (mirror both axes = rotate 180)
+    canvas.paste(img.crop((0, 0, b, b)).transpose(Image.ROTATE_180), (x0 - b, y0 - b))
+    canvas.paste(img.crop((cw - b, 0, cw, b)).transpose(Image.ROTATE_180), (x1, y0 - b))
+    canvas.paste(img.crop((0, ch - b, b, ch)).transpose(Image.ROTATE_180), (x0 - b, y1))
+    canvas.paste(img.crop((cw - b, ch - b, cw, ch)).transpose(Image.ROTATE_180), (x1, y1))
+
+
+def _render_card_page(cards: list[Path], dpi: int, gap_px: int, bleed_mm: float,
+                      cut_marks: bool, mirror_positions: bool = False):
+    """Raster one A4 page at `dpi` (3x3 grid, up to 9 cards) as JPEG bytes.
+
+    Each card gets a generated bleed ring around it (an extension of the card's
+    own edge colours) and dashed sharp corner cut-marks placed outside the
+    bleed.  `mirror_positions` mirrors the GRID left-right (col -> 2-col) while
+    keeping the images straight: used for the DFC back sheets, so that when the
+    back sheet is turned over and glued under the front sheet every back lands
+    exactly under its own front (back pos 3 <-> front pos 1, etc.).
+    Returns (jpeg_bytes, page_w_px, page_h_px)."""
+    to_px = lambda mm: round(mm * dpi / 25.4)
+    page_w, page_h = to_px(PAGE_W_MM), to_px(PAGE_H_MM)
+    card_w, card_h = to_px(CARD_W_MM), to_px(CARD_H_MM)
+    grid_w = 3 * card_w + 2 * gap_px
+    grid_h = 3 * card_h + 2 * gap_px
+    margin_x = (page_w - grid_w) // 2
+    margin_y = (page_h - grid_h) // 2
+    bleed_px = to_px(bleed_mm)
+
+    canvas = Image.new("RGB", (page_w, page_h), "white")
+    draw = ImageDraw.Draw(canvas)
+    for i, path in enumerate(cards):
+        col, row = i % 3, i // 3
+        if mirror_positions:
+            col = 2 - col                  # horizontal mirror of the grid
+        x0 = margin_x + col * (card_w + gap_px)
+        y0 = margin_y + row * (card_h + gap_px)
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            if img.size != (card_w, card_h):
+                img = img.resize((card_w, card_h), Image.LANCZOS)
+            _paste_bleed(canvas, img, x0, y0, card_w, card_h, bleed_px)
+            canvas.paste(img, (x0, y0))
+        if cut_marks:
+            # marks sit OUTSIDE the bleed, never on it or inside the cut
+            _corner_marks(draw, x0, y0, card_w, card_h,
+                          to_px(bleed_mm + MARK_OFF_MM), to_px(MARK_LEN_MM),
+                          max(1, to_px(MARK_DASH_MM)), max(1, to_px(MARK_WIDTH_MM)),
+                          MARK_COLOR)
+    buf = io.BytesIO()
+    canvas.save(buf, "JPEG", quality=95)
+    canvas.close()
+    return buf.getvalue(), page_w, page_h
+
+
+def _write_pdf(pages: list[tuple[list[Path], bool]], out_pdf: Path, dpi: int,
+               gap_mm: float, bleed_mm: float, cut_marks: bool) -> int:
+    """Write one multi-page PDF (each page a 1200-dpi A4 raster)."""
+    gap_px = round(gap_mm * dpi / 25.4)
+    mm_to_pt = 72.0 / 25.4
+    page_w_pt, page_h_pt = PAGE_W_MM * mm_to_pt, PAGE_H_MM * mm_to_pt
+    n = len(pages)
+    n_objects = 3 * n + 2                    # catalog, pages tree, then 3 per page
+    page_obj = lambda i: 3 + 3 * i
+    image_obj = lambda i: 4 + 3 * i
+    contents_obj = lambda i: 5 + 3 * i
+
+    with open(out_pdf, "wb") as f:
+        f.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+        offsets = [0] * (n_objects + 1)      # indices 0..n_objects (0 = free entry)
+
+        offsets[1] = f.tell()
+        f.write(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+        kids = b" ".join(b"%d 0 R" % page_obj(i) for i in range(n))
+        offsets[2] = f.tell()
+        f.write(b"2 0 obj\n<< /Type /Pages /Kids [%s] /Count %d >>\nendobj\n" % (kids, n))
+
+        for i, (page, mirror_positions) in enumerate(pages):
+            jpeg, w, h = _render_card_page(page, dpi, gap_px, bleed_mm, cut_marks,
+                                           mirror_positions)
+            contents = b"q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q" % (page_w_pt, page_h_pt)
+
+            offsets[page_obj(i)] = f.tell()
+            f.write(b"%d 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f]\n"
+                    b"   /Resources << /XObject << /Im0 %d 0 R >> >>\n"
+                    b"   /Contents %d 0 R >>\nendobj\n"
+                    % (page_obj(i), page_w_pt, page_h_pt, image_obj(i), contents_obj(i)))
+
+            offsets[image_obj(i)] = f.tell()
+            f.write(b"%d 0 obj\n<< /Type /XObject /Subtype /Image /Width %d /Height %d\n"
+                    b"   /ColorSpace /DeviceRGB /BitsPerComponent 8\n"
+                    b"   /Filter /DCTDecode /Length %d >>\nstream\n"
+                    % (image_obj(i), w, h, len(jpeg)))
+            f.write(jpeg)
+            f.write(b"\nendstream\nendobj\n")
+            del jpeg
+
+            offsets[contents_obj(i)] = f.tell()
+            f.write(b"%d 0 obj\n<< /Length %d >>\nstream\n" % (contents_obj(i), len(contents)))
+            f.write(contents)
+            f.write(b"\nendstream\nendobj\n")
+
+        xref_pos = f.tell()
+        f.write(b"xref\n0 %d\n" % (n_objects + 1))
+        f.write(b"0000000000 65535 f \n")
+        for off in offsets[1:]:
+            f.write(b"%010d 00000 n \n" % off)
+        f.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+                % (n_objects + 1, xref_pos))
+    return n
+
+
+def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int, gap_mm: float,
+                    bleed_mm: float, cut_marks: bool, normal: list[str],
+                    dfc_pairs: list[tuple[str, str]]) -> tuple[int, int]:
+    """Write the two print PDFs from the instance manifest.
+
+    * `out_pdf` (stampe.pdf): every NORMAL card instance, 9 per A4 sheet.
+    * `<out_pdf stem>-dfc.pdf` (stampe-dfc.pdf): the double-faced cards on
+      dedicated complementary sheets — all fronts, then all backs with the grid
+      mirrored left-right (back pos 3 <-> front pos 1) and the images straight,
+      so turning the back sheet over and gluing it under the front sheet lines
+      every back up with its own front.
+
+    Both get the generated bleed ring and the dashed sharp corner marks.
+    Returns (normal_pages, dfc_pages).
+    """
+    def _resolve(fname: str) -> Path | None:
+        p = src_dir / fname
+        return p if p.is_file() else None
+
+    normal_paths: list[Path] = []
+    dfc: list[tuple[Path, Path]] = []
+    missing_files = 0
+    for fname in normal:
+        p = _resolve(fname)
+        if p is None:
+            log_error(f"  [warn] image not found for the PDF: {fname}")
+            missing_files += 1
+        else:
+            normal_paths.append(p)
+    for front, back in dfc_pairs:
+        pf, pb = _resolve(front), _resolve(back)
+        if pf is None or pb is None:
+            log_error(f"  [warn] DFC images not found for the PDF: {front}, {back}")
+            missing_files += 1
+        else:
+            dfc.append((pf, pb))
+    if missing_files:
+        log_error(f"  [warn] {missing_files} image(s) missing for the PDF")
+
+    front_paths = [f for f, _b in dfc]
+    back_paths = [b for _f, b in dfc]
+
+    # normal sheets (9 per page, deck order)
+    normal_pages: list[tuple[list[Path], bool]] = [
+        (normal_paths[i:i + CARDS_PER_PAGE], False)
+        for i in range(0, len(normal_paths), CARDS_PER_PAGE)
+    ]
+    # DFC sheets: all fronts, then all backs; back chunk k mirrors the grid of
+    # front chunk k (same slots, left-right reversed) so the sheets are
+    # complementary for gluing.  Back images stay straight (not mirrored).
+    front_pages = [(front_paths[i:i + CARDS_PER_PAGE], False)
+                   for i in range(0, len(front_paths), CARDS_PER_PAGE)]
+    back_pages = [(back_paths[i:i + CARDS_PER_PAGE], True)   # mirror positions
+                  for i in range(0, len(back_paths), CARDS_PER_PAGE)]
+    dfc_pages = front_pages + back_pages
+
+    n_normal = n_dfc = 0
+    if normal_pages:
+        n_normal = _write_pdf(normal_pages, out_pdf, dpi, gap_mm, bleed_mm, cut_marks)
+        print(f"made  {out_pdf}  ({n_normal} page(s), {dpi} dpi, 9 cards/page, "
+              f"{len(normal_paths)} normal instance(s))")
+    elif normal_paths:
+        log_error("  [warn] no normal card images to put in the PDF")
+
+    if dfc_pages:
+        dfc_pdf = out_pdf.with_name(out_pdf.stem + "-dfc" + out_pdf.suffix)
+        n_dfc = _write_pdf(dfc_pages, dfc_pdf, dpi, gap_mm, bleed_mm, cut_marks)
+        print(f"made  {dfc_pdf}  ({n_dfc} page(s), {dpi} dpi, 9 cards/page, "
+              f"{len(dfc)} double-faced instance(s), backs with mirrored grid)")
+    elif dfc:
+        log_error("  [warn] no double-faced card images to put in the PDF")
+
+    if n_normal == 0 and n_dfc == 0:
+        log_error("  [warn] no card images to put in the PDF")
+    return n_normal, n_dfc
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +708,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="parallel image downloads")
     ap.add_argument("--force", action="store_true",
                     help="re-download and re-upscale everything")
+    ap.add_argument("--no-pdf", action="store_true",
+                    help="do not write the combined cards PDF (stampe.pdf is "
+                         "generated automatically otherwise)")
+    ap.add_argument("--dpi", type=int, default=DEFAULT_DPI,
+                    help="resolution of the PDF sheets (default: 1200; use "
+                         "--dpi 600 if the PDF gets too large)")
+    ap.add_argument("--bleed", type=float, default=BLEED_MM,
+                    help=f"generated bleed ring around every card in mm: the "
+                         f"card's own edge colours are mirrored outward by this "
+                         f"much, so cutting errors never show paper white "
+                         f"(default: {BLEED_MM:g}; 0 disables it)")
+    ap.add_argument("--gap", type=float, default=None,
+                    help=f"space between cards in mm so the bleed and the corner "
+                         f"cut-marks fit (default: auto, {_default_gap_mm(BLEED_MM):g} mm)")
+    ap.add_argument("--no-cut-lines", action="store_true",
+                    help="do not draw the dashed corner cut-marks on the sheets")
     ap.add_argument("--dry-run", action="store_true",
                     help="resolve cards and print the plan, download nothing")
     return ap.parse_args(argv)
@@ -404,9 +739,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: deck list not found: {args.deck}")
         return 2
 
+    out_root = args.out or Path(f"{args.deck.stem}_images")
+    # Card/download errors are appended to <out>/errors.log (dry run: console only).
+    init_error_log(None if args.dry_run else out_root / ERROR_LOG_NAME)
+
     entries = read_deck_list(args.deck)
     if not entries:
-        print(f"error: no card lines parsed from {args.deck}")
+        log_error(f"error: no card lines parsed from {args.deck}")
         return 2
     print(f"Parsed {len(entries)} deck entries from {args.deck}")
 
@@ -418,30 +757,32 @@ def main(argv: list[str] | None = None) -> int:
             continue
         card = resolve_card(entry)
         if card is None:
-            print(f"  [warn] unresolved: {entry.qty}x {entry.name} ({entry.set_code}) {entry.number}")
+            log_error(f"  [warn] unresolved: {entry.qty}x {entry.name} ({entry.set_code}) {entry.number}")
             continue
         cards[key] = (idx, entry, card)
         qty = f" x{entry.qty}" if entry.qty > 1 else ""
         print(f"  ok    {idx:>3} {card['name']} [{card.get('set')} #{card.get('collector_number')}]"
               f"{qty} layout={card.get('layout')}")
     if not cards:
-        print("error: no cards could be resolved")
+        log_error("error: no cards could be resolved")
         return 1
     print(f"Resolved {len(cards)} unique card(s)")
 
     # 2) Build the download plan (index = deck position, keeps print order).
     width = max(3, len(str(len(entries))))   # indices are deck positions
     jobs: list[tuple[str, str, Path]] = []
-    images_dir = (args.out or Path(f"{args.deck.stem}_images")) / "images"
+    card_files: dict[tuple[str, str], list[str]] = {}
+    images_dir = out_root / "images"
     for (set_code, number), (idx, entry, card) in cards.items():
         card_jobs = card_image_jobs(card, idx, width, args.faces)
         if not card_jobs:
-            print(f"  [warn] no image available for {card['name']}")
+            log_error(f"  [warn] no image available for {card['name']}")
+        card_files[(set_code, number)] = [fname for fname, _url in card_jobs]
         for fname, url in card_jobs:
             jobs.append((fname, url, images_dir))
             print(f"  plan  {fname}")
     if not jobs:
-        print("error: no card images to download")
+        log_error("error: no card images to download")
         return 1
 
     if args.dry_run:
@@ -454,36 +795,78 @@ def main(argv: list[str] | None = None) -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(lambda j: download_one(j, args.force), jobs))
     ok = sum(1 for r in results if r)
+    failures = len(jobs) - ok
     print(f"Downloaded/skipped {ok}/{len(jobs)} image(s) -> {images_dir}")
+    if ok == 0:
+        log_error("summary: no image could be downloaded")
+        return 1
 
+    # 4) Upscale with Upscayl (unless --no-upscale).
+    missing = 0
+    upscaled_dir = out_root / "upscaled"
     if args.no_upscale:
         print("Skipping Upscayl (--no-upscale)")
-        return 0 if ok == len(jobs) else 1
-    if ok == 0:
-        return 1
+    else:
+        bin_path = Path(args.upscayl) if args.upscayl else find_upscayl()
+        if bin_path is None or not bin_path.is_file():
+            log_error("error: upscayl-bin.exe not found (images are in %s)" % images_dir)
+            log_error("       pass --upscayl PATH, or set the UPSCAYL_BIN environment variable")
+            failures += 1
+        else:
+            models_dir = args.models or find_models_dir(bin_path)
+            if models_dir is None:
+                log_error("error: Upscayl models directory not found (pass --models DIR)")
+                failures += 1
+            else:
+                model_files = [models_dir / f"{args.model}{ext}" for ext in (".param", ".bin")]
+                if not all(p.is_file() for p in model_files):
+                    available = ", ".join(sorted(p.stem for p in models_dir.glob("*.param")))
+                    log_error(f"error: model {args.model!r} not found in {models_dir}")
+                    log_error(f"       available models: {available}")
+                    failures += 1
+                else:
+                    missing = upscale(images_dir, upscaled_dir, bin_path, models_dir,
+                                      args.model, args.scale, args.force)
+                    failures += missing
 
-    # 4) Upscale with Upscayl.
-    bin_path = Path(args.upscayl) if args.upscayl else find_upscayl()
-    if bin_path is None or not bin_path.is_file():
-        print("error: upscayl-bin.exe not found (images are in %s)" % images_dir)
-        print("       pass --upscayl PATH, or set the UPSCAYL_BIN environment variable")
-        return 1
-    models_dir = args.models or find_models_dir(bin_path)
-    if models_dir is None:
-        print("error: Upscayl models directory not found (pass --models DIR)")
-        return 1
-    model_files = [models_dir / f"{args.model}{ext}" for ext in (".param", ".bin")]
-    if not all(p.is_file() for p in model_files):
-        available = ", ".join(sorted(p.stem for p in models_dir.glob("*.param")))
-        print(f"error: model {args.model!r} not found in {models_dir}")
-        print(f"       available models: {available}")
-        return 1
+    # 5) Cards PDF: 9 cards per A4 sheet, dashed sharp corner cut-marks outside
+    #    the cut, 1200 dpi by default.  Built from the upscaled images when
+    #    available, otherwise from the originals.  Every INSTANCE of every card
+    #    is included (deck line x quantity, duplicates included); double-faced
+    #    cards go on dedicated complementary front/back sheets (same slots).
+    pdf_pages = 0
+    if not args.no_pdf:
+        if not HAS_PIL:
+            log_error("error: Pillow is required for the PDF — run: pip install pillow")
+            failures += 1
+        else:
+            normal_items: list[str] = []
+            dfc_pairs: list[tuple[str, str]] = []
+            for entry in entries:
+                files = card_files.get((entry.set_code, entry.number))
+                if not files:
+                    continue                       # unresolved / no image
+                for _ in range(entry.qty):         # every instance, incl. qty > 1
+                    if len(files) == 1:
+                        normal_items.append(files[0])
+                    else:                          # double-faced: front + back
+                        if len(files) > 2:
+                            log_error(f"  [warn] {entry.name} has {len(files)} faces; "
+                                      f"only the first two are printed")
+                        dfc_pairs.append((files[0], files[1]))
+            src = upscaled_dir if (not args.no_upscale and upscaled_dir.is_dir()
+                                   and any(upscaled_dir.glob("*.png"))) else images_dir
+            gap_mm = args.gap if args.gap else _default_gap_mm(args.bleed)
+            pdf_pages, dfc_pages = build_cards_pdf(src, out_root / "stampe.pdf",
+                                                   args.dpi, gap_mm, args.bleed,
+                                                   not args.no_cut_lines,
+                                                   normal_items, dfc_pairs)
+            if pdf_pages == 0 and dfc_pages == 0:
+                failures += 1
 
-    upscaled_dir = (args.out or Path(f"{args.deck.stem}_images")) / "upscaled"
-    missing = upscale(images_dir, upscaled_dir, bin_path, models_dir,
-                      args.model, args.scale, args.force)
-    if missing or ok < len(jobs):   # be honest: partial success is not exit 0
-        print(f"warning: {len(jobs) - ok} download(s) and/or {missing} upscale(s) failed")
+    if failures:
+        log_error(f"summary: {failures} download/upscale/PDF problem(s) "
+                  f"— see {ERROR_LOG_NAME}")
         return 1
     return 0
 
