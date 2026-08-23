@@ -4,6 +4,84 @@ Automation scripts for photo printing. **This repository stores only scripts,
 documentation and the launcher — no photos, images or assets** (those stay in
 the working folder and are excluded via `.gitignore`).
 
+## mtg_deck_images.py
+
+Downloads card images for an **mtgprint-format deck list** from
+[Scryfall](https://scryfall.com/docs/api) and upscales them 4× with the
+locally installed **Upscayl** CLI (`upscayl-bin.exe`, the Real-ESRGAN backend
+that ships with Upscayl). The result is a folder of print-ready card images.
+
+Deck list format — one card per line:
+
+```text
+<quantity> <card name> (<set code>) <collector number>
+
+1 Adrix and Nev, Twincasters (mkc) 198
+1 Ape (tm3c) 14
+1 Mana Breach (plst) EXO-38
+1 Tam, Observant Sequencer // Deep Sight (sos) 237
+```
+
+Token entries use their Scryfall token set codes (`tm3c`, `thob`, …) and
+"The List" printings use non-numeric collector numbers (`EXO-38`) — both work
+directly. Split/adventure cards get their single combined image; true
+double-faced cards get one image per face (`_front` / `_back`).
+
+Output layout (`--out DIR`, default `<deck>_images` next to the deck):
+
+```text
+images/000_Adrix and Nev, Twincasters.png    original 744×1040 PNG from Scryfall
+upscaled/000_Adrix and Nev, Twincasters.png  Upscayl output (4×, print-ready)
+```
+
+Only the Python standard library is required (no pip installs).
+
+### Usage
+
+```text
+python mtg_deck_images.py DECK.txt [options]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `DECK.txt` | mtgprint-format deck list (UTF-8 or UTF-16) |
+| `--out DIR` | output root (default: `<deck>_images` next to the deck) |
+| `--no-upscale` | only download images, skip Upscayl |
+| `--scale N` | Upscayl upscale factor, 2/3/4 (default **4**) |
+| `--model NAME` | Upscayl model (default `ultramix-balanced-4x`) |
+| `--upscayl PATH` | path to `upscayl-bin.exe` (default: auto-detect) |
+| `--models DIR` | Upscayl models directory (default: next to the binary) |
+| `--faces all\|front` | which faces of multi-faced cards to download (default `all`) |
+| `--workers N` | parallel image downloads (default 6) |
+| `--force` | re-download and re-upscale everything |
+| `--dry-run` | resolve every card and print the plan, download nothing |
+
+### Notes
+
+- **One image per unique card** (a card printed 4× still downloads once); the
+  quantity is shown in the console summary — set the copy count at print time.
+- **Re-run safe**: already-downloaded images are skipped and only still-missing
+  upscaled images are sent to Upscayl; `--force` redoes everything.
+- Upscayl is auto-detected at `C:\Program Files\Upscayl\resources\bin\`; set
+  `UPSCAYL_BIN` or pass `--upscayl` if it lives elsewhere.
+- Other bundled Upscayl models: `realesrgan-x4plus` is *not* shipped — the
+  available ones are `high-fidelity-4x`, `digital-art-4x`, `remacri-4x`,
+  `ultrasharp-4x`, `upscayl-standard-4x`, `upscayl-lite-4x` and the default
+  `ultramix-balanced-4x`. Try `--model ultrasharp-4x` for extra-sharp text.
+
+### Examples
+
+```text
+# Download + upscale the whole deck
+python mtg_deck_images.py "D:\decks\my-deck.txt"
+
+# Just download (no Upscayl)
+python mtg_deck_images.py my-deck.txt --no-upscale
+
+# Upscale 4x with a sharper model, into a custom folder
+python mtg_deck_images.py my-deck.txt --out "D:\print" --model ultrasharp-4x
+```
+
 ## create_photo_pages.py
 
 Builds A4 print pages from a folder of photos, exactly like the hand-made
