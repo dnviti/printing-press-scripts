@@ -13,17 +13,24 @@ that ships with Upscayl), and finally writes two print PDFs, both rasterized
 at **1200 dpi**:
 
 - **`stampe.pdf`** — every NORMAL card instance (deck line × quantity —
-  repeated cards and qty > 1 included), 9 per A4 sheet (3×3), with a
+  repeated cards and qty > 1 included), 9 per sheet (3×3), with a
   **generated ~1 mm bleed ring** around every card (the card's own edge
   colours are mirrored outward, so cutting errors never show paper white) and
-  a small **dashed corner cut-mark** at each card corner — sharp 90° L's
-  placed *outside* the bleed, so when you cut with a press + die the marks
-  never fall inside the cut.
+  **solid black cut lines in the empty space between and around the cards**
+  (0.25 mm thick, never over a card, extending to the page borders — ideal for
+  cutting with a press + die).
 - **`stampe-dfc.pdf`** — the **double-faced cards** on dedicated
   complementary sheets: all fronts, then all backs. The back sheets mirror the
   **grid** left-right (back position 3 ↔ front position 1, …) while the images
   stay straight, so turning the back sheet over and gluing it under the front
   sheet lines every back up with its own front.
+
+**Printer-agnostic sizes**: the PDF page is the printer's *printable area* —
+A4 minus the automatic border margin (`--printer-margin`, **4 mm** by
+default) — and every card is drawn at exactly **63.5 × 88.9 mm**. Whether the
+driver scales-to-fit or prints at actual size, the cards always come out at
+the correct MTG size: print at **100% / actual size**. Use `--printer-margin 0`
+for a borderless printer.
 
 Deck list format — one card per line:
 
@@ -46,7 +53,7 @@ Output layout (`--out DIR`, default `<deck>_images` next to the deck):
 ```text
 images/000_Adrix and Nev, Twincasters.png    original 744×1040 PNG from Scryfall
 upscaled/000_Adrix and Nev, Twincasters.png  Upscayl output (4×, print-ready)
-stampe.pdf                                   normal cards, 9 per A4 sheet, 1200 dpi
+stampe.pdf                                   normal cards, 9 per sheet, 1200 dpi
 stampe-dfc.pdf                               double-faced cards (front/back sheets)
 ```
 
@@ -74,8 +81,10 @@ python mtg_deck_images.py DECK.txt [options]
 | `--no-pdf` | do not write the print PDFs (written automatically otherwise) |
 | `--dpi N` | PDF resolution (default **1200**; use `--dpi 600` if the PDF gets too large) |
 | `--bleed MM` | generated bleed ring around every card, mirrored from the card's edge colours (default **1**; `0` disables) |
-| `--gap MM` | space between cards so bleed + corner marks fit (default auto: ~6.3 mm with the default bleed) |
-| `--no-cut-lines` | do not draw the dashed corner cut-marks on the sheets |
+| `--printer-margin MM` | automatic margin the printer adds on each sheet border: the PDF page becomes the printable area, so cards always print at 63.5 × 88.9 mm (default **4**; `0` = borderless printer) |
+| `--gap MM` | space between cards so the bleed rings fit (default: auto) |
+| `--no-cut-lines` | do not draw the dashed cut lines on the sheets |
+| `--price EUR` | price per card print, shown in the console and in the PDF header (default **0.25**; double-faced cards count as 2 prints) |
 | `--dry-run` | resolve every card and print the plan, download nothing |
 
 ### Notes
@@ -98,12 +107,17 @@ python mtg_deck_images.py DECK.txt [options]
   the back images stay **straight** — print both, turn the back sheet over and
   glue it under the front sheet, and every back lands exactly under its own
   front, reading correctly.
-- **Bleed + cut marks never enter the cut**: a ~1 mm generated bleed ring
+- **Price in the console and split on the PDF pages**: at the end of a run the
+  script prints the total price (`<prints> x <price> EUR = <total> EUR`; a
+  double-faced card counts as 2 prints). On every PDF page the labels are split
+  so they never cross the cut lines: the **source deck file** top-left (so you
+  know who the prints are for), the **page number** (`x/y`) top-right, and the
+  **price of that PDF** at the bottom. Change the rate with `--price`.
+- **Bleed + cut lines never enter the cut**: a ~1 mm generated bleed ring
   around every card extends the card's own edge colours (mirrored outward), so
-  a cutting error up to ~1 mm never shows paper white. At every card corner a
-  short dashed L is drawn in the gap *between* cards, beyond the bleed — cutting
-  exactly on the card outline never crosses a mark. The L corners are sharp
-  90° angles — no rounded corners anywhere.
+  a cutting error up to ~1 mm never shows paper white. Solid black cut lines
+  run in the empty space between and around the cards (0.25 mm thick, never
+  over a card) and extend to the page borders.
 - Upscayl is auto-detected at `C:\Program Files\Upscayl\resources\bin\`; set
   `UPSCAYL_BIN` or pass `--upscayl` if it lives elsewhere.
 - Other bundled Upscayl models: `realesrgan-x4plus` is *not* shipped — the

@@ -27,17 +27,23 @@ Output layout (``--out DIR``, default ``<deck>_images`` next to the deck)::
 
     DIR/images/000_Adrix and Nev, Twincasters.png    original 744x1040 PNG
     DIR/upscaled/000_Adrix and Nev, Twincasters.png  Upscayl output (4x)
-    DIR/stampe.pdf                                   normal cards, 9 per A4 sheet, 1200 dpi
+    DIR/stampe.pdf                                   normal cards, 9 per sheet, 1200 dpi
     DIR/stampe-dfc.pdf                               double-faced cards (front/back sheets)
     DIR/errors.log                                   every card/download error, timestamped
 
 The PDF ("stampe.pdf") contains every INSTANCE of every NORMAL card in the
 deck list (deck line x quantity, so repeated cards and qty > 1 are all
-included), 9 per A4 sheet (3x3 grid).  Around every card a generated ~1 mm
-bleed ring is drawn: the card's own edge colours are mirrored outward, so
-cutting errors at the card edge never show paper white.  At every card corner
-a small dashed L-shaped cut mark is drawn strictly OUTSIDE the bleed (sharp
-90-degree corners, never rounded) — the marks never enter the cut area.
+included), 9 per sheet (3x3 grid).  The page is the printer's printable area
+(A4 minus the automatic border margin, ``--printer-margin``, 4 mm by default)
+and every card is drawn at exactly 63.5 x 88.9 mm, so the cards come out at
+the correct size regardless of the driver's margins/scaling — print at
+100% / actual size.  Around every card a generated ~1 mm bleed ring is drawn:
+the card's own edge colours are mirrored outward, so cutting errors at the
+card edge never show paper white.  Solid black cut lines (0.25 mm) run in the
+empty space between and around the cards — never over a card — and extend to
+the page borders.  Page labels are SPLIT so they never cross the cut lines:
+the source deck file sits top-left, the page number (x/y) top-right, and the
+print price for that PDF at the bottom.
 
 Double-faced cards get their OWN PDF ("stampe-dfc.pdf") with dedicated
 complementary sheets: all fronts on one group of sheets, all backs on a
@@ -91,25 +97,49 @@ DEFAULT_MODEL = "ultramix-balanced-4x"   # bundled with Upscayl (see --model)
 DEFAULT_SCALE = 4
 ERROR_LOG_NAME = "errors.log"            # dedicated file for card/download errors
 
-# --- cards PDF (9 cards per A4 sheet, rasterized at 1200 dpi) ---
-PAGE_W_MM = 210.0                        # A4
-PAGE_H_MM = 297.0
-CARD_W_MM = 63.5                         # MTG card size
+# --- cards PDF (9 cards per sheet, rasterized at the requested dpi) ---
+SHEET_W_MM = 210.0                        # A4 sheet
+SHEET_H_MM = 297.0
+PRINTER_MARGIN_DEFAULT = 4.0              # automatic margin the printer adds on each border
+CARD_W_MM = 63.5                         # MTG card size (always printed exactly)
 CARD_H_MM = 88.9
 CARDS_PER_PAGE = 9                       # 3x3 grid
 BLEED_MM = 1.0                           # generated bleed ring around every card (--bleed)
-MARK_OFF_MM = 0.4                        # cut marks sit OUTSIDE the bleed, this far from its edge
-MARK_LEN_MM = 1.5                        # corner mark arm length (sharp 90° L, not rounded)
-MARK_DASH_MM = 1.6                       # dash on/off length
-MARK_WIDTH_MM = 0.2
-MARK_COLOR = (154, 154, 154)             # light grey, same as create_photo_pages.py
+MARK_WIDTH_MM = 0.25                      # cut-line thickness (half of the previous 0.5)
+MARK_COLOR = (0, 0, 0)                    # black cut lines
 DEFAULT_DPI = 1200
+PRICE_PER_PRINT = 0.25                   # EUR per card print (DFC = 2 prints)
+FOOTER_SIZE_PT = 9                       # price footer text size (points)
+FOOTER_COLOR = (110, 110, 110)           # grey footer text
 
 
-def _default_gap_mm(bleed_mm: float) -> float:
-    """Space between cards: two opposing bleed rings + two corner marks + slack,
-    so no mark ever touches a neighbouring card or its bleed."""
-    return 2 * (bleed_mm + MARK_OFF_MM + MARK_LEN_MM) + 0.5
+def sheet_layout(printer_margin_mm: float, bleed_mm: float,
+                 gap_override: float | None = None):
+    """Page geometry that survives the printer's automatic border margins.
+
+    The page is sized to the printer's printable area (A4 sheet minus the
+    automatic margin on each of the 4 borders), so the cards are printed at
+    exactly CARD_W_MM x CARD_H_MM whether the driver scales-to-fit or prints
+    at actual size.  The gap shrinks as needed so the bleed rings of facing
+    cards never touch.
+
+    Returns (page_w_mm, page_h_mm, gap_mm, bleed_mm, note)."""
+    page_w = SHEET_W_MM - 2 * printer_margin_mm
+    page_h = SHEET_H_MM - 2 * printer_margin_mm
+    note = (f"page {page_w:g} x {page_h:g} mm (A4 minus {printer_margin_mm:g} mm "
+            f"printer margins), cards {CARD_W_MM:g} x {CARD_H_MM:g} mm, "
+            f"print at 100% / actual size")
+    if gap_override:
+        return page_w, page_h, gap_override, bleed_mm, note
+    # Room needed: two facing bleed rings + a small separation in every gap,
+    # and the bleed + a small margin outside the outer cards.
+    gap_mm = 2 * bleed_mm + 0.4
+    need = 2 * gap_mm + 2 * (bleed_mm + 0.4)      # 2 gaps + 2 outer margins
+    if 3 * CARD_W_MM + need > page_w:             # extremely tight page
+        bleed_mm = max(0.2, (page_w - 3 * CARD_W_MM - 1.6) / 6.0)
+        gap_mm = 2 * bleed_mm + 0.4
+        note += f"; bleed reduced to {bleed_mm:g} mm to fit the margins"
+    return page_w, page_h, gap_mm, bleed_mm, note
 
 # ---------------------------------------------------------------------------
 # Error logging (console + dedicated file)
@@ -433,7 +463,7 @@ def upscale(images_dir: Path, upscaled_dir: Path, bin_path: Path, models_dir: Pa
 # Cards PDF (9 cards per A4 sheet, rasterized at the requested dpi)
 # ---------------------------------------------------------------------------
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
     HAS_PIL = True
 except ImportError:  # pragma: no cover
     HAS_PIL = False
@@ -443,40 +473,6 @@ def natural_key(name: str):
     """Sort '10_x.png' after '9_x.png' (natural order)."""
     return [int(part) if part.isdigit() else part.lower()
             for part in re.split(r"(\d+)", name)]
-
-
-def _dashed_line(draw, x0, y0, x1, y1, dash, gap, width, color):
-    """Draw a dashed horizontal or vertical segment (pixel coordinates)."""
-    vertical = x0 == x1
-    lo, hi = (min(y0, y1), max(y0, y1)) if vertical else (min(x0, x1), max(x0, x1))
-    fixed = x0 if vertical else y0
-    pos, on = lo, True
-    while pos < hi:
-        stop = min(pos + (dash if on else gap), hi)
-        if on:
-            if vertical:
-                draw.line([(fixed, pos), (fixed, stop)], fill=color, width=width)
-            else:
-                draw.line([(pos, fixed), (stop, fixed)], fill=color, width=width)
-        pos, on = stop, not on
-
-
-def _corner_marks(draw, cx, cy, cw, ch, off, arm, dash, width, color):
-    """Dashed L-shaped marks at the 4 card corners, strictly OUTSIDE the card
-    rectangle (cx, cy, cw, ch) so they never cross into the cut area.  The L
-    joints are sharp 90-degree corners (not rounded)."""
-    # top-left
-    _dashed_line(draw, cx - off - arm, cy - off, cx - off, cy - off, dash, dash, width, color)
-    _dashed_line(draw, cx - off, cy - off - arm, cx - off, cy - off, dash, dash, width, color)
-    # top-right
-    _dashed_line(draw, cx + cw + off, cy - off, cx + cw + off + arm, cy - off, dash, dash, width, color)
-    _dashed_line(draw, cx + cw + off, cy - off - arm, cx + cw + off, cy - off, dash, dash, width, color)
-    # bottom-left
-    _dashed_line(draw, cx - off - arm, cy + ch + off, cx - off, cy + ch + off, dash, dash, width, color)
-    _dashed_line(draw, cx - off, cy + ch + off, cx - off, cy + ch + off + arm, dash, dash, width, color)
-    # bottom-right
-    _dashed_line(draw, cx + cw + off, cy + ch + off, cx + cw + off + arm, cy + ch + off, dash, dash, width, color)
-    _dashed_line(draw, cx + cw + off, cy + ch + off, cx + cw + off, cy + ch + off + arm, dash, dash, width, color)
 
 
 def _paste_bleed(canvas, img, x0, y0, cw, ch, b):
@@ -500,19 +496,23 @@ def _paste_bleed(canvas, img, x0, y0, cw, ch, b):
     canvas.paste(img.crop((cw - b, ch - b, cw, ch)).transpose(Image.ROTATE_180), (x1, y1))
 
 
-def _render_card_page(cards: list[Path], dpi: int, gap_px: int, bleed_mm: float,
-                      cut_marks: bool, mirror_positions: bool = False):
-    """Raster one A4 page at `dpi` (3x3 grid, up to 9 cards) as JPEG bytes.
+def _render_card_page(cards: list[Path], dpi: int, page_w_mm: float, page_h_mm: float,
+                      gap_px: int, bleed_mm: float, cut_marks: bool,
+                      mirror_positions: bool = False, header_left: str | None = None,
+                      header_right: str | None = None, footer: str | None = None):
+    """Raster one page (printable area at `dpi`, 3x3 grid) as JPEG bytes.
 
     Each card gets a generated bleed ring around it (an extension of the card's
-    own edge colours) and dashed sharp corner cut-marks placed outside the
-    bleed.  `mirror_positions` mirrors the GRID left-right (col -> 2-col) while
+    own edge colours).  When `cut_marks` is set, dashed cut lines run along
+    every card edge and extend to the page borders (thick, full-length guides).
+    `mirror_positions` mirrors the GRID left-right (col -> 2-col) while
     keeping the images straight: used for the DFC back sheets, so that when the
     back sheet is turned over and glued under the front sheet every back lands
     exactly under its own front (back pos 3 <-> front pos 1, etc.).
-    Returns (jpeg_bytes, page_w_px, page_h_px)."""
+    `header` (source deck file + print price + page x/y) is drawn centred in
+    the top margin of the page.  Returns (jpeg_bytes, page_w_px, page_h_px)."""
     to_px = lambda mm: round(mm * dpi / 25.4)
-    page_w, page_h = to_px(PAGE_W_MM), to_px(PAGE_H_MM)
+    page_w, page_h = to_px(page_w_mm), to_px(page_h_mm)
     card_w, card_h = to_px(CARD_W_MM), to_px(CARD_H_MM)
     grid_w = 3 * card_w + 2 * gap_px
     grid_h = 3 * card_h + 2 * gap_px
@@ -534,12 +534,46 @@ def _render_card_page(cards: list[Path], dpi: int, gap_px: int, bleed_mm: float,
                 img = img.resize((card_w, card_h), Image.LANCZOS)
             _paste_bleed(canvas, img, x0, y0, card_w, card_h, bleed_px)
             canvas.paste(img, (x0, y0))
-        if cut_marks:
-            # marks sit OUTSIDE the bleed, never on it or inside the cut
-            _corner_marks(draw, x0, y0, card_w, card_h,
-                          to_px(bleed_mm + MARK_OFF_MM), to_px(MARK_LEN_MM),
-                          max(1, to_px(MARK_DASH_MM)), max(1, to_px(MARK_WIDTH_MM)),
-                          MARK_COLOR)
+    if cut_marks:
+        # SOLID cut lines centred in the empty space between/around the cards
+        # (gap centres and outer margins), never over a card, extending to the
+        # page borders.
+        width = max(1, to_px(MARK_WIDTH_MM))
+        half_gap = gap_px // 2
+        for j in range(4):
+            x = margin_x + j * (card_w + gap_px) - half_gap
+            draw.line([(x, 0), (x, page_h)], fill=MARK_COLOR, width=width)
+            y = margin_y + j * (card_h + gap_px) - half_gap
+            draw.line([(0, y), (page_w, y)], fill=MARK_COLOR, width=width)
+    if header_left or header_right or footer:
+        # Labels are SPLIT and placed in the margins so they never intersect
+        # the cut lines: deck file top-left, page x/y top-right, price at the
+        # bottom.  Vertically they stay above/below the horizontal cut lines;
+        # horizontally they keep clear of the vertical cut lines (the outer
+        # frame line is at `outer`, with a 3 mm padding).
+        try:
+            font = ImageFont.load_default(size=round(FOOTER_SIZE_PT * dpi / 72.0))
+        except Exception:                  # very old Pillow: tiny built-in font
+            font = ImageFont.load_default()
+        pad = to_px(3.0)
+        outer = margin_x - gap_px // 2
+        if header_left or header_right:
+            box = draw.textbbox((0, 0), header_left or header_right, font=font)
+            th = box[3] - box[1]
+            y = margin_y // 4 - th // 2 - box[1]
+            if header_left:
+                draw.text((outer + pad, y), header_left, font=font, fill=FOOTER_COLOR)
+            if header_right:
+                boxr = draw.textbbox((0, 0), header_right, font=font)
+                tw = boxr[2] - boxr[0]
+                draw.text((page_w - outer - pad - tw, y), header_right,
+                          font=font, fill=FOOTER_COLOR)
+        if footer:
+            box = draw.textbbox((0, 0), footer, font=font)
+            tw, th = box[2] - box[0], box[3] - box[1]
+            x = (page_w - tw) // 2 - box[0]
+            y = page_h - margin_y // 4 - th // 2 - box[1]
+            draw.text((x, y), footer, font=font, fill=FOOTER_COLOR)
     buf = io.BytesIO()
     canvas.save(buf, "JPEG", quality=95)
     canvas.close()
@@ -547,11 +581,16 @@ def _render_card_page(cards: list[Path], dpi: int, gap_px: int, bleed_mm: float,
 
 
 def _write_pdf(pages: list[tuple[list[Path], bool]], out_pdf: Path, dpi: int,
-               gap_mm: float, bleed_mm: float, cut_marks: bool) -> int:
-    """Write one multi-page PDF (each page a 1200-dpi A4 raster)."""
+               page_w_mm: float, page_h_mm: float, gap_mm: float, bleed_mm: float,
+               cut_marks: bool, deck_name: str | None = None,
+               price_text: str | None = None) -> int:
+    """Write one multi-page PDF (each page a raster of the printable area).
+
+    Labels are split across header/footer: deck file top-left, page x/y
+    top-right, price at the bottom — never intersecting the cut lines."""
     gap_px = round(gap_mm * dpi / 25.4)
     mm_to_pt = 72.0 / 25.4
-    page_w_pt, page_h_pt = PAGE_W_MM * mm_to_pt, PAGE_H_MM * mm_to_pt
+    page_w_pt, page_h_pt = page_w_mm * mm_to_pt, page_h_mm * mm_to_pt
     n = len(pages)
     n_objects = 3 * n + 2                    # catalog, pages tree, then 3 per page
     page_obj = lambda i: 3 + 3 * i
@@ -569,8 +608,10 @@ def _write_pdf(pages: list[tuple[list[Path], bool]], out_pdf: Path, dpi: int,
         f.write(b"2 0 obj\n<< /Type /Pages /Kids [%s] /Count %d >>\nendobj\n" % (kids, n))
 
         for i, (page, mirror_positions) in enumerate(pages):
-            jpeg, w, h = _render_card_page(page, dpi, gap_px, bleed_mm, cut_marks,
-                                           mirror_positions)
+            page_no = f"{i + 1}/{n}"
+            jpeg, w, h = _render_card_page(page, dpi, page_w_mm, page_h_mm, gap_px,
+                                           bleed_mm, cut_marks, mirror_positions,
+                                           deck_name, page_no, price_text)
             contents = b"q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q" % (page_w_pt, page_h_pt)
 
             offsets[page_obj(i)] = f.tell()
@@ -603,12 +644,18 @@ def _write_pdf(pages: list[tuple[list[Path], bool]], out_pdf: Path, dpi: int,
     return n
 
 
-def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int, gap_mm: float,
-                    bleed_mm: float, cut_marks: bool, normal: list[str],
-                    dfc_pairs: list[tuple[str, str]]) -> tuple[int, int]:
+def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
+                    printer_margin_mm: float, bleed_mm: float, cut_marks: bool,
+                    normal: list[str], dfc_pairs: list[tuple[str, str]],
+                    price: float, deck_name: str,
+                    gap_override: float | None = None) -> tuple[int, int]:
     """Write the two print PDFs from the instance manifest.
 
-    * `out_pdf` (stampe.pdf): every NORMAL card instance, 9 per A4 sheet.
+    The page is the printer's printable area (A4 minus the automatic border
+    margins), so the cards always print at exactly CARD_W_MM x CARD_H_MM
+    regardless of the driver's margin/scaling behaviour.
+
+    * `out_pdf` (stampe.pdf): every NORMAL card instance, 9 per sheet.
     * `<out_pdf stem>-dfc.pdf` (stampe-dfc.pdf): the double-faced cards on
       dedicated complementary sheets — all fronts, then all backs with the grid
       mirrored left-right (back pos 3 <-> front pos 1) and the images straight,
@@ -618,6 +665,10 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int, gap_mm: float,
     Both get the generated bleed ring and the dashed sharp corner marks.
     Returns (normal_pages, dfc_pages).
     """
+    page_w_mm, page_h_mm, gap_mm, bleed_mm, note = \
+        sheet_layout(printer_margin_mm, bleed_mm, gap_override)
+    print(f"Layout: {note}")
+
     def _resolve(fname: str) -> Path | None:
         p = src_dir / fname
         return p if p.is_file() else None
@@ -661,17 +712,26 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int, gap_mm: float,
 
     n_normal = n_dfc = 0
     if normal_pages:
-        n_normal = _write_pdf(normal_pages, out_pdf, dpi, gap_mm, bleed_mm, cut_marks)
+        normal_price = len(normal_paths) * price
+        price_text = f"{len(normal_paths)} cards x {price:.2f} EUR" \
+                     f" = {normal_price:.2f} EUR"
+        n_normal = _write_pdf(normal_pages, out_pdf, dpi, page_w_mm, page_h_mm,
+                              gap_mm, bleed_mm, cut_marks, deck_name, price_text)
         print(f"made  {out_pdf}  ({n_normal} page(s), {dpi} dpi, 9 cards/page, "
-              f"{len(normal_paths)} normal instance(s))")
+              f"{len(normal_paths)} normal instance(s), {normal_price:.2f} EUR)")
     elif normal_paths:
         log_error("  [warn] no normal card images to put in the PDF")
 
     if dfc_pages:
         dfc_pdf = out_pdf.with_name(out_pdf.stem + "-dfc" + out_pdf.suffix)
-        n_dfc = _write_pdf(dfc_pages, dfc_pdf, dpi, gap_mm, bleed_mm, cut_marks)
+        dfc_price = 2 * len(dfc) * price
+        price_text = f"{len(dfc)} double-faced (x2) x {price:.2f} EUR" \
+                     f" = {dfc_price:.2f} EUR"
+        n_dfc = _write_pdf(dfc_pages, dfc_pdf, dpi, page_w_mm, page_h_mm,
+                           gap_mm, bleed_mm, cut_marks, deck_name, price_text)
         print(f"made  {dfc_pdf}  ({n_dfc} page(s), {dpi} dpi, 9 cards/page, "
-              f"{len(dfc)} double-faced instance(s), backs with mirrored grid)")
+              f"{len(dfc)} double-faced instance(s), {dfc_price:.2f} EUR, "
+              f"backs with mirrored grid)")
     elif dfc:
         log_error("  [warn] no double-faced card images to put in the PDF")
 
@@ -719,11 +779,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          f"card's own edge colours are mirrored outward by this "
                          f"much, so cutting errors never show paper white "
                          f"(default: {BLEED_MM:g}; 0 disables it)")
+    ap.add_argument("--printer-margin", type=float, default=PRINTER_MARGIN_DEFAULT,
+                    help=f"automatic margin the printer adds on each of the 4 "
+                         f"sheet borders in mm: the PDF page becomes the "
+                         f"printable area (A4 minus this margin x2) so the cards "
+                         f"always print at exactly {CARD_W_MM:g} x {CARD_H_MM:g} mm "
+                         f"(default: {PRINTER_MARGIN_DEFAULT:g}; use 0 for a "
+                         f"borderless printer)")
     ap.add_argument("--gap", type=float, default=None,
-                    help=f"space between cards in mm so the bleed and the corner "
-                         f"cut-marks fit (default: auto, {_default_gap_mm(BLEED_MM):g} mm)")
+                    help=f"space between cards in mm (default: auto, shrinks to "
+                         f"fit the printable area while keeping the corner "
+                         f"cut-marks)")
     ap.add_argument("--no-cut-lines", action="store_true",
                     help="do not draw the dashed corner cut-marks on the sheets")
+    ap.add_argument("--price", type=float, default=PRICE_PER_PRINT,
+                    help=f"price per card print in EUR (default: {PRICE_PER_PRINT:g}; "
+                         f"double-faced cards count as 2 prints)")
     ap.add_argument("--dry-run", action="store_true",
                     help="resolve cards and print the plan, download nothing")
     return ap.parse_args(argv)
@@ -829,38 +900,46 @@ def main(argv: list[str] | None = None) -> int:
                                       args.model, args.scale, args.force)
                     failures += missing
 
-    # 5) Cards PDF: 9 cards per A4 sheet, dashed sharp corner cut-marks outside
+    # 5) Print manifest: every instance of every card (deck line x quantity).
+    #    A normal card is 1 print; a double-faced card is 2 prints (front+back).
+    normal_items: list[str] = []
+    dfc_pairs: list[tuple[str, str]] = []
+    for entry in entries:
+        files = card_files.get((entry.set_code, entry.number))
+        if not files:
+            continue                       # unresolved / no image
+        for _ in range(entry.qty):         # every instance, incl. qty > 1
+            if len(files) == 1:
+                normal_items.append(files[0])
+            else:                          # double-faced: front + back
+                if len(files) > 2:
+                    log_error(f"  [warn] {entry.name} has {len(files)} faces; "
+                              f"only the first two are printed")
+                dfc_pairs.append((files[0], files[1]))
+    prints = len(normal_items) + 2 * len(dfc_pairs)
+    total = prints * args.price
+    print(f"Price: {prints} print(s) ({len(normal_items)} normal + "
+          f"{len(dfc_pairs)} double-faced x2) x {args.price:.2f} EUR = {total:.2f} EUR")
+
+    # 6) Cards PDF: 9 cards per A4 sheet, dashed sharp corner cut-marks outside
     #    the cut, 1200 dpi by default.  Built from the upscaled images when
-    #    available, otherwise from the originals.  Every INSTANCE of every card
-    #    is included (deck line x quantity, duplicates included); double-faced
-    #    cards go on dedicated complementary front/back sheets (same slots).
+    #    available, otherwise from the originals.  Normal cards -> stampe.pdf,
+    #    double-faced cards -> stampe-dfc.pdf (complementary front/back sheets).
     pdf_pages = 0
     if not args.no_pdf:
         if not HAS_PIL:
             log_error("error: Pillow is required for the PDF — run: pip install pillow")
             failures += 1
         else:
-            normal_items: list[str] = []
-            dfc_pairs: list[tuple[str, str]] = []
-            for entry in entries:
-                files = card_files.get((entry.set_code, entry.number))
-                if not files:
-                    continue                       # unresolved / no image
-                for _ in range(entry.qty):         # every instance, incl. qty > 1
-                    if len(files) == 1:
-                        normal_items.append(files[0])
-                    else:                          # double-faced: front + back
-                        if len(files) > 2:
-                            log_error(f"  [warn] {entry.name} has {len(files)} faces; "
-                                      f"only the first two are printed")
-                        dfc_pairs.append((files[0], files[1]))
             src = upscaled_dir if (not args.no_upscale and upscaled_dir.is_dir()
                                    and any(upscaled_dir.glob("*.png"))) else images_dir
-            gap_mm = args.gap if args.gap else _default_gap_mm(args.bleed)
             pdf_pages, dfc_pages = build_cards_pdf(src, out_root / "stampe.pdf",
-                                                   args.dpi, gap_mm, args.bleed,
+                                                   args.dpi, args.printer_margin,
+                                                   args.bleed,
                                                    not args.no_cut_lines,
-                                                   normal_items, dfc_pairs)
+                                                   normal_items, dfc_pairs,
+                                                   args.price, args.deck.name,
+                                                   args.gap)
             if pdf_pages == 0 and dfc_pages == 0:
                 failures += 1
 
