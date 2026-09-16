@@ -159,6 +159,10 @@ CORPO = r"""% ==================================================================
 \clubpenalty=4000
 \widowpenalty=4000
 \displaywidowpenalty=3000
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.7}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.72}
 
 % --- Colori ------------------------------------------------------------------
 \usepackage{xcolor}
@@ -173,12 +177,17 @@ CORPO = r"""% ==================================================================
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{tabularx}
+%% Colonne X allineate a bandiera: nelle tabelle strette evita gli spazi
+%% dilatati dalla giustificazione.
+\renewcommand{\tabularxcolumn}[1]{>{\raggedright\arraybackslash}p{#1}}
 \usepackage{array}
 \usepackage{colortbl}
 \usepackage{enumitem}
 \usepackage[font=small,labelfont={sf,bf,color=accento},labelsep=period,%
             justification=raggedright,singlelinecheck=false]{caption}
 \usepackage{needspace}
+\usepackage{morefloats}
+\extrafloats{500}          % il capitolo fotografico supera i 18 galleggianti
 \usepackage{etoolbox}
 \usepackage{tcolorbox}
 \tcbuselibrary{breakable,skins}
@@ -219,7 +228,7 @@ CORPO = r"""% ==================================================================
   {\filright\sffamily\fontsize{8.5}{10}\selectfont
    \textls[130]{\MakeUppercase{Capitolo\ \thechapter}}}
   {1.1ex}
-  {\filright\fontsize{27}{31}\selectfont\color{inchiostro}}
+  {\filright\fontsize{25}{29}\selectfont\color{inchiostro}}
   [§FILETTO_CAPITOLO§]
 \titleformat{name=\chapter,numberless}[display]
   {\normalfont§FONT_TITOLI§\bfseries\color{accento}}
@@ -245,7 +254,7 @@ CORPO = r"""% ==================================================================
   {}{0pt}{}
 \titlespacing*{\subsubsection}{0pt}{1.8ex plus .8ex minus .2ex}{0.8ex plus .2ex}
 \setcounter{secnumdepth}{0}      % i titoli del libro portano gia' la loro numerazione
-\setcounter{tocdepth}{1}         % indice: capitoli; portare a 2 per le sezioni
+\setcounter{tocdepth}{1}         % indice: capitoli e sezioni; 0 per i soli capitoli
 
 % ============================================================================
 %  Testatine e piedi
@@ -467,13 +476,15 @@ CORPO = r"""% ==================================================================
 \newcommand{\figura}[3][]{%
   \begin{figure}[!htbp]%
   \centering
-  \includegraphics[width=#3\linewidth]{#2}%
+  \includegraphics[width=#3\linewidth,height=0.84\textheight,keepaspectratio]{#2}%
   \ifstrempty{#1}{}{\caption{#1}}%
   \end{figure}}
 
 \newcommand{\figurainline}[2]{%
   \par\addvspace{6pt}%
-  \begin{center}\includegraphics[width=#2\linewidth]{#1}\end{center}%
+  \begin{center}%
+  \includegraphics[width=#2\linewidth,height=0.86\textheight,keepaspectratio]{#1}%
+  \end{center}%
   \addvspace{6pt}\par}
 
 % ============================================================================
@@ -571,6 +582,113 @@ def _titolo_breve(titolo: str) -> str:
     return re.split(r"[:.—-]", titolo, maxsplit=1)[0].strip() or titolo
 
 
+# --------------------------------------------------------------------------
+# Documento dimostrativo: mostra a video ogni elemento del template.
+# Serve a provare il template da solo, senza il libro.
+# --------------------------------------------------------------------------
+
+ESEMPIO = r"""% esempio.tex -- documento dimostrativo del template LaTeX
+% Compilare con:  pdflatex esempio  (tre volte, per indice e riferimenti)
+\input{§FILE_STILE§}
+\begin{document}
+\Frontespizio
+\PaginaColophon{Questo \`e un documento dimostrativo: mostra come si scrive
+ogni elemento del template. Sostituisci i testi di prova con i tuoi.}
+\FrontMateria
+
+\capitoloSenzaNumero{Avvertenze}
+\paragrafoGuida{Le pagine che precedono il primo capitolo usano la numerazione
+romana e non entrano nella numerazione dei capitoli. Si aprono con
+\texttt{\textbackslash capitoloSenzaNumero}.}
+
+\ApriCorpo
+
+\chapter{Un capitolo di esempio}
+\paragrafoCapolettera{Q}{uesto \`e il primo paragrafo di un capitolo: il
+capolettera si ottiene con \texttt{\textbackslash paragrafoCapolettera\{Q\}\{uesto
+\ldots\}}. Il resto del testo scorre normalmente, giustificato, con la sillabazione
+italiana attiva.}
+
+\paragrafoGuida{I paragrafi successivi rientrano di 1,2 em, come in un libro a
+stampa.}
+
+\section{Una sezione}
+\paragrafoGuida{Le sezioni non sono numerate: la numerazione la porta il testo
+del titolo, se serve. Sotto il titolo compare un filetto sottile.}
+
+\begin{elenco}
+  \item Un elenco puntato, con il simbolo nel colore d'accento.
+  \item Voci annidate su quattro livelli.
+  \begin{elenco}
+    \item Secondo livello, con lineetta.
+    \begin{elenco}
+      \item Terzo livello.
+    \end{elenco}
+  \end{elenco}
+\end{elenco}
+
+\begin{elencoNumerato}
+  \item Un elenco numerato.
+  \item Con numeri nel colore d'accento.
+\end{elencoNumerato}
+
+\begin{citazione}{Herbert Shelton}
+Non esistono cure per alcuna malattia perch\'e la malattia stessa \`e la cura.
+\end{citazione}
+
+\begin{citazione}{}
+Una citazione senza attribuzione non mostra alcun trattino finale.
+\end{citazione}
+
+\begin{aforisma}{Ippocrate}
+Madre Natura \`e l'unica vera medicina contro le malattie. Il medico deve solo
+seguirne gli insegnamenti.
+\end{aforisma}
+
+\begin{riquadro}{Sintesi per il lettore}
+Un riquadro per le sintesi e le note dell'autore. Se l'etichetta \`e vuota, la
+barra del titolo non compare.
+\end{riquadro}
+
+\begin{tabellacontesto}{Due approcci a confronto}{X X}
+\toprule
+\rowcolor{rigatabella}\intestazione{Approccio riduzionista} & \intestazione{Approccio olistico}\\
+\midrule
+Focus sul sintomo isolato e sul patogeno esterno. & Focus sul terreno biologico e sulla suscettibilit\`a individuale.\\
+Intervento chimico esogeno: farmaci e soppressione. & Rimozione delle cause di intossicazione e ripristino dell'omeostasi.\\
+\bottomrule
+\end{tabellacontesto}
+
+\separatore
+
+\avviso{Una nota breve e centrata, per le avvertenze dell'autore.}
+
+\subsection{Un sottotitolo}
+\paragrafoGuida{Testo con una nota a pi\`e di pagina.\footnote{Le note a pi\`e
+finiscono in fondo alla pagina, con un filetto di separazione.}}
+
+\subsubsection{Un sottotitolo di terzo livello}
+\paragrafoGuida{Le figure si inseriscono in due modi: come galleggiante con
+didascalia, oppure ferme nel punto in cui sono scritte.}
+\begin{quote}\ttfamily\small
+\textbackslash figura[didascalia]\{immagini/foto.jpg\}\{0.8\}\\
+\textbackslash figurainline\{immagini/foto.jpg\}\{0.5\}
+\end{quote}
+\paragrafoGuida{La larghezza \`e una frazione della giustezza del testo.}
+
+\chapter{Un secondo capitolo}
+\paragrafoGuida{Le pagine dispari portano il titolo del capitolo nella
+testatina, le pagine pari il titolo breve del libro.}
+
+\end{document}
+"""
+
+
+def render_esempio(meta: dict, file_stile: str = "stile-libro") -> str:
+    """Restituisce il sorgente del documento dimostrativo `esempio.tex`."""
+    return ESEMPIO.replace("§FILE_STILE§", file_stile)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Genera un template LaTeX per un libro.")
     ap.add_argument("--out", default="stile-libro.tex")
@@ -585,6 +703,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stile", choices=sorted(STILI), default="classico")
     ap.add_argument("--immagine-copertina", default="")
     ap.add_argument("--meta-json", default="", help="file JSON con i metadati (sovrascrive le opzioni)")
+    ap.add_argument("--esempio", action="store_true",
+                    help="scrive anche esempio.tex, il documento dimostrativo del template")
     args = ap.parse_args(argv)
 
     meta = {
@@ -601,6 +721,14 @@ def main(argv: list[str] | None = None) -> int:
     with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(testo)
     print("scritto %s (%d righe)" % (args.out, testo.count("\n") + 1))
+
+    if args.esempio:
+        cartella = os.path.dirname(os.path.abspath(args.out))
+        nome_stile = os.path.splitext(os.path.basename(args.out))[0]
+        percorso = os.path.join(cartella, "esempio.tex")
+        with open(percorso, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(render_esempio(meta, nome_stile))
+        print("scritto %s (documento dimostrativo)" % percorso)
     return 0
 
 
