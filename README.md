@@ -48,6 +48,22 @@ Token entries use their Scryfall token set codes (`tm3c`, `thob`, …) and
 directly. Split/adventure cards get their single combined image; true
 double-faced cards get one image per face (`_front` / `_back`).
 
+**Local image files instead of cards** — a deck line may also point at an
+image already on this machine (PNG/JPG/WebP/BMP/…), in which case nothing is
+downloaded and the file is printed like a normal single-face card:
+
+```text
+<quantity> <path to the image>      9 C:\Users\me\designs\teto-angel.png
+<path to the image>                 a bare path means 1 instance
+```
+
+The path is tried as written, then relative to the deck file's folder, then
+the current directory (an example is `letizia-design.txt`). Quantity, price,
+bleed, cut lines and every other print setting apply unchanged. Art already at
+the printed card size for the chosen `--dpi` (~3000 × 4200 px at 1200 dpi) is
+used as-is; smaller files are converted to PNG and sent through the same
+Upscayl batch as the downloaded cards.
+
 Output layout (`--out DIR`, default `<deck>_images` next to the deck):
 
 ```text
@@ -139,6 +155,9 @@ python mtg_deck_images.py my-deck.txt --out "D:\print" --model ultrasharp-4x
 
 # Skip Upscayl; PDF still generated from the original images
 python mtg_deck_images.py my-deck.txt --no-upscale --no-pdf
+
+# Deck made only of local designs (9 instances fill one 9-card sheet)
+python mtg_deck_images.py letizia-design.txt
 ```
 
 ## create_photo_pages.py

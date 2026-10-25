@@ -23,6 +23,21 @@ directly against the Scryfall API.  Adventure/split cards have a single
 combined card image; true double-faced cards produce one file per face
 (``_front`` / ``_back`` suffix).
 
+Instead of an mtgprint card line a deck may name a LOCAL image file — a card
+design already on this machine (PNG/JPG/WebP/BMP/...), so nothing is
+downloaded::
+
+    9 C:\\Users\\me\\designs\\teto-angel.png   # 9 instances of that image
+    C:\\Users\\me\\designs\\teto-angel.png     # a bare path = 1 instance
+
+The path is tried as given, then relative to the deck file, then the current
+directory.  The quantity works like a card's quantity — every instance goes
+on the sheets and counts as 1 print in the price.  Local artwork is treated
+as a normal single-face card: if it is already near the card size at
+``--dpi`` (~3000x4200 px at the default 1200 dpi) it is used as-is; smaller
+images are converted to PNG and sent through the same Upscayl batch as the
+downloaded cards.
+
 Output layout (``--out DIR``, default ``<deck>_images`` next to the deck)::
 
     DIR/images/000_Adrix and Nev, Twincasters.png    original 744x1040 PNG
@@ -68,6 +83,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -173,8 +189,17 @@ def log_error(msg: str) -> None:
 LINE_RE = re.compile(
     r"^\s*(\d+)\s+(.*?)\s+\(([A-Za-z0-9]+)\)\s+([A-Za-z0-9\-★]+)\s*$"
 )
+# Local-image lines: "<qty> <path>" or a bare "<path>" (= 1 instance).
+LOCAL_LINE_RE = re.compile(r"^\s*(?:(\d+)\s+)?(\S.*?)\s*$")
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".jpe", ".webp", ".bmp", ".gif",
+              ".tif", ".tiff")
 INVALID_FS_CHARS = re.compile(r'[<>:"\\|?*]')
 MULTI_SPACE = re.compile(r"\s+")
+
+
+def _is_image_name(text: str) -> bool:
+    """True when a deck-line tail looks like an image file name."""
+    return text.lower().endswith(IMAGE_EXTS)
 
 # ---------------------------------------------------------------------------
 # Deck list parsing
@@ -185,10 +210,39 @@ class DeckEntry:
     name: str
     set_code: str
     number: str
+    local: Path | None = None   # resolved path when the line names a local image
+
+    @property
+    def is_local(self) -> bool:
+        return self.local is not None
+
+
+def _find_image_file(raw: str, deck_dir: Path) -> Path | None:
+    """Resolve a local image path from a deck line.
+
+    The path is tried as written (after expanding environment variables and
+    stripping surrounding quotes), then relative to the deck file's folder,
+    then relative to the current working directory.  Returns an absolute path
+    or None when no existing image file matches.
+    """
+    cand = Path(os.path.expandvars(raw.strip().strip('"')))
+    tries = [cand]
+    if not cand.is_absolute():
+        tries += [deck_dir / cand, Path.cwd() / cand]
+    for p in tries:
+        try:
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+                return p.resolve()
+        except OSError:
+            pass
+    return None
 
 
 def read_deck_list(path: Path) -> list[DeckEntry]:
-    """Parse an mtgprint deck list, tolerating UTF-8 / UTF-16 / latin-1."""
+    """Parse an mtgprint deck list, tolerating UTF-8 / UTF-16 / latin-1.
+
+    Each line is either an mtgprint card (``<qty> <name> (<set>) <number>``)
+    or a local-image line (``<qty> <path>``, or a bare ``<path>`` = 1)."""
     raw = path.read_bytes()
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
         text = raw.decode("utf-16")
@@ -212,11 +266,26 @@ def read_deck_list(path: Path) -> list[DeckEntry]:
         if not line or line.startswith("#"):
             continue
         m = LINE_RE.match(line)
-        if not m:
-            log_error(f"  [warn] line {lineno}: cannot parse: {line!r}")
+        if m:
+            qty, name, set_code, number = m.groups()
+            entries.append(DeckEntry(int(qty), name.strip(), set_code, number))
             continue
-        qty, name, set_code, number = m.groups()
-        entries.append(DeckEntry(int(qty), name.strip(), set_code, number))
+        # Local-image line?  (mtgprint lines always carry a quantity, so a
+        # leading number is optional here and just sets the instance count.)
+        m = LOCAL_LINE_RE.match(line)
+        if m:
+            qty_text, tail = m.groups()
+            local = _find_image_file(tail, path.parent)
+            if local is not None:
+                qty = int(qty_text) if qty_text else 1
+                entries.append(DeckEntry(qty, tail.strip(), "local",
+                                         str(local), local))
+                continue
+            if _is_image_name(tail):
+                log_error(f"  [warn] line {lineno}: local image not found: "
+                          f"{tail.strip()!r}")
+                continue
+        log_error(f"  [warn] line {lineno}: cannot parse: {line!r}")
     return entries
 
 
@@ -410,16 +479,25 @@ def find_models_dir(bin_path: Path) -> Path | None:
 
 
 def upscale(images_dir: Path, upscaled_dir: Path, bin_path: Path, models_dir: Path,
-            model: str, scale: int, force: bool) -> int:
+            model: str, scale: int, force: bool,
+            exclude: set[str] | None = None) -> int:
     """Batch-upscale the images with upscayl-bin, incrementally.
 
-    Returns the number of images Upscayl failed to produce (0 = all good).
+    Files in `exclude` (names of local images already at print resolution)
+    are never sent to Upscayl.  Returns the number of images Upscayl failed
+    to produce (0 = all good).
     """
     upscaled_dir.mkdir(parents=True, exist_ok=True)
     todo = [p for p in sorted(images_dir.glob("*.png"))
-            if force or not (upscaled_dir / p.name).is_file()]
+            if (force or not (upscaled_dir / p.name).is_file())
+            and (not exclude or p.name not in exclude)]
     if not todo:
-        print("Nothing to upscale: every image already has an upscaled copy.")
+        if exclude and not any(p.name not in exclude
+                               for p in images_dir.glob("*.png")):
+            print("Nothing to upscale: local artwork is already at print "
+                  "resolution (no downloaded cards below size).")
+        else:
+            print("Nothing to upscale: every image already has an upscaled copy.")
         return 0
 
     root = upscaled_dir.parent
@@ -467,6 +545,111 @@ try:
     HAS_PIL = True
 except ImportError:  # pragma: no cover
     HAS_PIL = False
+
+
+# ---------------------------------------------------------------------------
+# Local-image deck lines (no Scryfall download: the art is already on disk)
+# ---------------------------------------------------------------------------
+FINAL_MIN_RATIO = 0.85   # local art within 85% of the card size at --dpi is final
+
+
+def png_size(path: Path) -> tuple[int, int] | None:
+    """(width, height) of a PNG straight from its header — no Pillow needed."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(24)
+    except OSError:
+        return None
+    if (len(head) == 24 and head[:8] == b"\x89PNG\r\n\x1a\n"
+            and head[12:16] == b"IHDR"):
+        w, h = struct.unpack(">II", head[16:24])
+        return w, h
+    return None
+
+
+def image_size(path: Path) -> tuple[int, int] | None:
+    """Pixel size of a local image (PNG via header; other formats need Pillow)."""
+    size = png_size(path)
+    if size is not None:
+        return size
+    if HAS_PIL:
+        try:
+            with Image.open(path) as im:
+                return im.size
+        except Exception:
+            return None
+    return None
+
+
+def local_is_final(size: tuple[int, int], dpi: int) -> bool:
+    """True when a local image is already at/near the printed card size.
+
+    The card is CARD_W_MM x CARD_H_MM on paper; at `dpi` that is
+    CARD_W_MM*dpi/25.4 x CARD_H_MM*dpi/25.4 px (3000x4200 at 1200 dpi).  Art
+    reaching >= FINAL_MIN_RATIO of that in BOTH axes is used as-is — like the
+    4x-upscaled Scryfall cards (2976x4160), it needs no Upscayl pass."""
+    tw = CARD_W_MM * dpi / 25.4
+    th = CARD_H_MM * dpi / 25.4
+    w, h = size
+    return w >= FINAL_MIN_RATIO * tw and h >= FINAL_MIN_RATIO * th
+
+
+def stage_local(entry: DeckEntry, idx: int, width: int, dpi: int, scale: int,
+                images_dir: Path, force: bool) -> tuple[str, str, str] | None:
+    """Stage one local image into the images dir for the print pipeline.
+
+    * "final" art (already at print resolution for `dpi`) is copied as-is and
+      is never sent to Upscayl (its file name goes into the caller's exclude
+      set);
+    * smaller images are copied (PNG) or converted to PNG (Pillow) so the
+      shared Upscayl batch can upscale them like downloaded cards.
+
+    Returns (file_name, "final"|"upscale", console note), or None on a
+    problem that was already logged.
+    """
+    src = entry.local
+    assert src is not None
+    base = f"{idx:0{width}d}_{sanitize(src.stem)}"
+    size = image_size(src)
+    final = size is not None and local_is_final(size, dpi)
+    dim = f"{size[0]}x{size[1]}" if size else "?"
+    qty = f" x{entry.qty}" if entry.qty > 1 else ""
+
+    if final:
+        ext = src.suffix.lower() if src.suffix.lower() in IMAGE_EXTS else ".png"
+        fname = base + ext
+        dest = images_dir / fname
+        if not force and dest.is_file():
+            note = f"  skip  local {src.name} -> {fname} (already staged)"
+            return fname, "final", note
+        shutil.copy2(src, dest)
+        note = (f"  ok    local {src.name} -> {fname} ({dim}, final — "
+                f"no Upscayl){qty}")
+        return fname, "final", note
+
+    # Below print resolution: stage a PNG for the shared Upscayl batch.
+    fname = base + ".png"
+    dest = images_dir / fname
+    if not force and dest.is_file():
+        note = f"  skip  local {src.name} -> {fname} (already staged)"
+        return fname, "upscale", note
+    try:
+        if src.suffix.lower() == ".png":
+            shutil.copy2(src, dest)          # already lossless PNG — plain copy
+        else:
+            if not HAS_PIL:
+                log_error(f"  [warn] local image {src} is not PNG and Pillow is "
+                          f"not installed — cannot convert it for Upscayl "
+                          f"(pip install pillow)")
+                return None
+            with Image.open(src) as im:
+                im.convert("RGB").save(dest, "PNG")
+    except Exception as e:
+        log_error(f"  [warn] local image {src} could not be staged: {e}")
+        return None
+    note = (f"  ok    local {src.name} -> {fname} ({dim}, below print size — "
+            f"Upscayl x{scale}){qty}")
+    return fname, "upscale", note
 
 
 def natural_key(name: str):
@@ -648,7 +831,8 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
                     printer_margin_mm: float, bleed_mm: float, cut_marks: bool,
                     normal: list[str], dfc_pairs: list[tuple[str, str]],
                     price: float, deck_name: str,
-                    gap_override: float | None = None) -> tuple[int, int]:
+                    gap_override: float | None = None,
+                    fallback_dir: Path | None = None) -> tuple[int, int]:
     """Write the two print PDFs from the instance manifest.
 
     The page is the printer's printable area (A4 minus the automatic border
@@ -663,6 +847,9 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
       every back up with its own front.
 
     Both get the generated bleed ring and the dashed sharp corner marks.
+    `fallback_dir` is searched when a manifest file is missing from `src_dir`
+    (used so local images staged only in images/ still resolve when the rest
+    of the deck is built from the upscaled/ directory).
     Returns (normal_pages, dfc_pages).
     """
     page_w_mm, page_h_mm, gap_mm, bleed_mm, note = \
@@ -671,7 +858,13 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
 
     def _resolve(fname: str) -> Path | None:
         p = src_dir / fname
-        return p if p.is_file() else None
+        if p.is_file():
+            return p
+        if fallback_dir is not None:      # e.g. local images in images/
+            q = fallback_dir / fname
+            if q.is_file():
+                return q
+        return None
 
     normal_paths: list[Path] = []
     dfc: list[tuple[Path, Path]] = []
@@ -820,10 +1013,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(f"Parsed {len(entries)} deck entries from {args.deck}")
 
-    # 1) Resolve every unique card (one image per card, whatever its quantity).
+    # 1) Resolve every unique card (one image per card, whatever its
+    #    quantity).  Local-image lines need no resolution: the file is already
+    #    on this machine (validated while the deck list was parsed).
     cards: dict[tuple[str, str], tuple[int, DeckEntry, dict]] = {}
+    local_sources: dict[tuple[str, str], tuple[int, DeckEntry]] = {}
     for idx, entry in enumerate(entries):
         key = (entry.set_code, entry.number)
+        if entry.is_local:
+            if key not in local_sources:        # "local" + absolute path
+                local_sources[key] = (idx, entry)
+            continue
         if key in cards:
             continue
         card = resolve_card(entry)
@@ -834,10 +1034,13 @@ def main(argv: list[str] | None = None) -> int:
         qty = f" x{entry.qty}" if entry.qty > 1 else ""
         print(f"  ok    {idx:>3} {card['name']} [{card.get('set')} #{card.get('collector_number')}]"
               f"{qty} layout={card.get('layout')}")
-    if not cards:
+    if not cards and not local_sources:
         log_error("error: no cards could be resolved")
         return 1
-    print(f"Resolved {len(cards)} unique card(s)")
+    msg = f"Resolved {len(cards)} unique card(s)"
+    if local_sources:
+        msg += f" and {len(local_sources)} local image(s)"
+    print(msg)
 
     # 2) Build the download plan (index = deck position, keeps print order).
     width = max(3, len(str(len(entries))))   # indices are deck positions
@@ -852,27 +1055,55 @@ def main(argv: list[str] | None = None) -> int:
         for fname, url in card_jobs:
             jobs.append((fname, url, images_dir))
             print(f"  plan  {fname}")
-    if not jobs:
+
+    if not jobs and not local_sources:
         log_error("error: no card images to download")
         return 1
 
     if args.dry_run:
         print(f"dry run: {len(jobs)} image(s) would be downloaded to {images_dir}")
+        for _key, (_idx, entry) in local_sources.items():
+            size = image_size(entry.local)
+            how = ("used as-is" if size and local_is_final(size, args.dpi)
+                   else f"upscaled x{args.scale}")
+            dim = f"{size[0]}x{size[1]}" if size else "size unknown"
+            print(f"  plan  local {entry.local} ({dim}, {how})"
+                  + (f" x{entry.qty}" if entry.qty > 1 else ""))
         return 0
 
-    # 3) Download.
-    workers = min(max(1, args.workers), 16)
+    # 3) Stage the local images into images/ (copied from disk, no download).
+    #    Art already at print resolution is used as-is; smaller files are
+    #    queued for the Upscayl batch in step 5.
     images_dir.mkdir(parents=True, exist_ok=True)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(lambda j: download_one(j, args.force), jobs))
-    ok = sum(1 for r in results if r)
-    failures = len(jobs) - ok
-    print(f"Downloaded/skipped {ok}/{len(jobs)} image(s) -> {images_dir}")
-    if ok == 0:
-        log_error("summary: no image could be downloaded")
-        return 1
+    failures = 0
+    finals: set[str] = set()             # staged names that must skip Upscayl
+    for (key, (idx, entry)) in local_sources.items():
+        staged = stage_local(entry, idx, width, args.dpi, args.scale,
+                             images_dir, args.force)
+        if staged is None:
+            failures += 1
+            continue
+        fname, kind, note = staged
+        card_files[key] = [fname]
+        if kind == "final":
+            finals.add(fname)
+        print(note)
 
-    # 4) Upscale with Upscayl (unless --no-upscale).
+    # 4) Download the Scryfall images.
+    if jobs:
+        workers = min(max(1, args.workers), 16)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda j: download_one(j, args.force), jobs))
+        ok = sum(1 for r in results if r)
+        failures += len(jobs) - ok
+        print(f"Downloaded/skipped {ok}/{len(jobs)} image(s) -> {images_dir}")
+        if ok == 0:
+            log_error("summary: no image could be downloaded")
+            return 1
+    else:
+        print("No Scryfall images to download (local-image deck only)")
+
+    # 5) Upscale with Upscayl (unless --no-upscale).
     missing = 0
     upscaled_dir = out_root / "upscaled"
     if args.no_upscale:
@@ -896,11 +1127,12 @@ def main(argv: list[str] | None = None) -> int:
                     log_error(f"       available models: {available}")
                     failures += 1
                 else:
-                    missing = upscale(images_dir, upscaled_dir, bin_path, models_dir,
-                                      args.model, args.scale, args.force)
+                    missing = upscale(images_dir, upscaled_dir, bin_path,
+                                      models_dir, args.model, args.scale,
+                                      args.force, finals)
                     failures += missing
 
-    # 5) Print manifest: every instance of every card (deck line x quantity).
+    # 6) Print manifest: every instance of every card (deck line x quantity).
     #    A normal card is 1 print; a double-faced card is 2 prints (front+back).
     normal_items: list[str] = []
     dfc_pairs: list[tuple[str, str]] = []
@@ -921,9 +1153,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Price: {prints} print(s) ({len(normal_items)} normal + "
           f"{len(dfc_pairs)} double-faced x2) x {args.price:.2f} EUR = {total:.2f} EUR")
 
-    # 6) Cards PDF: 9 cards per A4 sheet, dashed sharp corner cut-marks outside
+    # 7) Cards PDF: 9 cards per A4 sheet, dashed sharp corner cut-marks outside
     #    the cut, 1200 dpi by default.  Built from the upscaled images when
-    #    available, otherwise from the originals.  Normal cards -> stampe.pdf,
+    #    available, otherwise from the originals (local images staged in
+    #    images/ resolve through the fallback dir).  Normal cards -> stampe.pdf,
     #    double-faced cards -> stampe-dfc.pdf (complementary front/back sheets).
     pdf_pages = 0
     if not args.no_pdf:
@@ -939,7 +1172,7 @@ def main(argv: list[str] | None = None) -> int:
                                                    not args.no_cut_lines,
                                                    normal_items, dfc_pairs,
                                                    args.price, args.deck.name,
-                                                   args.gap)
+                                                   args.gap, images_dir)
             if pdf_pages == 0 and dfc_pages == 0:
                 failures += 1
 
