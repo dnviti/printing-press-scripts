@@ -4,6 +4,33 @@ Automation scripts for photo printing. **This repository stores only scripts,
 documentation and the launcher — no photos, images or assets** (those stay in
 the working folder and are excluded via `.gitignore`).
 
+## mtg_custom_card.py
+
+Prepares **one custom card** (e.g. an MTGcardBuilder.com export) with the
+**official Magic card back** and prints it through `mtg_deck_images.py`
+(same sheets, bleed, cut lines, Upscayl and **price**).
+
+- **Front**: the credit line in the bottom black border
+  (`NOT FOR SALE   MTGcardBuilder.com`) is removed and `NOT FOR SALE` is
+  written back centred, same height and colour (`--front-text`,
+  `--keep-front-border`). Transparent rounded corners become black.
+- **Back**: `--back IMAGE`, or without it the official back is downloaded from
+  Scryfall; `NOT FOR SALE` is written in its bottom border (`--back-text`).
+- **Deck**: writes `<front>-deck.txt` with `9 <front>-front.png // <front>-back.png`
+  (`--copies`, rounded up to full 9-card sheets; `--no-fill` keeps it exact)
+  and runs `mtg_deck_images.py` on it; every other option
+  (`--no-upscale`, `--price`, `--dpi`, `--out`, …) is passed on. Result:
+  `stampe-dfc.pdf` — fronts sheet, then backs sheet with the grid mirrored
+  left-right, so **duplex with long-edge flip** (or two sheets stuck back to
+  back, e.g. sticker paper) lines every back up with its front. Each card
+  counts as 2 prints.
+
+```
+python mtg_custom_card.py black-fra.png                 # back from Scryfall
+python mtg_custom_card.py black-fra.png --back back.png --copies 65 --holo   # 72 cards, 8 sheets
+run-custom-card.bat black-fra.png
+```
+
 ## mtg_deck_images.py
 
 Downloads card images for an **mtgprint-format deck list** from
@@ -20,7 +47,9 @@ at **1200 dpi**:
   (0.25 mm thick, never over a card, extending to the page borders — ideal for
   cutting with a press + die).
 - **`stampe-dfc.pdf`** — the **double-faced cards** on dedicated
-  complementary sheets: all fronts, then all backs. The back sheets mirror the
+  complementary sheets: each fronts sheet followed by its backs sheet (page
+  order front, back, front, back… ready for **duplex, long-edge flip**). The
+  back sheets mirror the
   **grid** left-right (back position 3 ↔ front position 1, …) while the images
   stay straight, so turning the back sheet over and gluing it under the front
   sheet lines every back up with its own front.
@@ -55,7 +84,12 @@ downloaded and the file is printed like a normal single-face card:
 ```text
 <quantity> <path to the image>      9 C:\Users\me\designs\teto-angel.png
 <path to the image>                 a bare path means 1 instance
+<quantity> <front> // <back>        9 black-fra-front.png // black-fra-back.png
 ```
+
+A `front // back` line is a local **double-faced** card (e.g. a custom card
+with its own back): it goes to `stampe-dfc.pdf` with the Scryfall
+double-faced cards and counts as 2 prints.
 
 The path is tried as written, then relative to the deck file's folder, then
 the current directory (an example is `letizia-design.txt`). Quantity, price,
@@ -100,6 +134,7 @@ python mtg_deck_images.py DECK.txt [options]
 | `--printer-margin MM` | automatic margin the printer adds on each sheet border: the PDF page becomes the printable area, so cards always print at 63.5 × 88.9 mm (default **4**; `0` = borderless printer) |
 | `--gap MM` | space between cards so the bleed rings fit (default: auto) |
 | `--no-cut-lines` | do not draw the dashed cut lines on the sheets |
+| `--holo` | holographic paper: price per print ×2 |
 | `--price EUR` | price per card print, shown in the console and in the PDF header (default **0.25**; double-faced cards count as 2 prints) |
 | `--dry-run` | resolve every card and print the plan, download nothing |
 
@@ -117,8 +152,9 @@ python mtg_deck_images.py DECK.txt [options]
   card listed twice or with qty > 1 appears that many times in `stampe.pdf`.
   Downloads/upscaling stay deduplicated (one image per unique card) — only the
   PDF repeats the images.
-- **Double-faced cards live in their own PDF (`stampe-dfc.pdf`)**: all DFC
-  fronts on their sheets, then all backs on matching sheets. The back sheets
+- **Double-faced cards live in their own PDF (`stampe-dfc.pdf`)**: each DFC
+  fronts sheet is followed by its matching backs sheet (duplex page order:
+  front, back, front, back…; long-edge flip). The back sheets
   mirror the **grid left-right** (back position 3 ↔ front position 1, …) while
   the back images stay **straight** — print both, turn the back sheet over and
   glue it under the front sheet, and every back lands exactly under its own

@@ -29,6 +29,7 @@ downloaded::
 
     9 C:\\Users\\me\\designs\\teto-angel.png   # 9 instances of that image
     C:\\Users\\me\\designs\\teto-angel.png     # a bare path = 1 instance
+    9 black-fra-front.png // black-fra-back.png  # local double-faced card
 
 The path is tried as given, then relative to the deck file, then the current
 directory.  The quantity works like a card's quantity — every instance goes
@@ -36,7 +37,9 @@ on the sheets and counts as 1 print in the price.  Local artwork is treated
 as a normal single-face card: if it is already near the card size at
 ``--dpi`` (~3000x4200 px at the default 1200 dpi) it is used as-is; smaller
 images are converted to PNG and sent through the same Upscayl batch as the
-downloaded cards.
+downloaded cards.  ``front // back`` names a local DOUBLE-FACED card (e.g.
+a custom card with its own back): it goes to stampe-dfc.pdf like the
+Scryfall double-faced cards and counts as 2 prints.
 
 Output layout (``--out DIR``, default ``<deck>_images`` next to the deck)::
 
@@ -61,8 +64,8 @@ the source deck file sits top-left, the page number (x/y) top-right, and the
 print price for that PDF at the bottom.
 
 Double-faced cards get their OWN PDF ("stampe-dfc.pdf") with dedicated
-complementary sheets: all fronts on one group of sheets, all backs on a
-matching group.  The back sheets mirror the GRID left-right (back position 3
+complementary sheets: each fronts sheet is followed by its backs sheet
+(page order front, back, front, back, ... ready for duplex printing).  The back sheets mirror the GRID left-right (back position 3
 <-> front position 1, etc.) while keeping the images straight, so when the
 back sheet is turned over and glued under the front sheet every back lines up
 with its own front and reads correctly.
@@ -125,6 +128,7 @@ MARK_WIDTH_MM = 0.25                      # cut-line thickness (half of the prev
 MARK_COLOR = (0, 0, 0)                    # black cut lines
 DEFAULT_DPI = 1200
 PRICE_PER_PRINT = 0.25                   # EUR per card print (DFC = 2 prints)
+HOLO_PRICE_FACTOR = 2                    # holographic paper costs double (--holo)
 FOOTER_SIZE_PT = 9                       # price footer text size (points)
 FOOTER_COLOR = (110, 110, 110)           # grey footer text
 
@@ -211,6 +215,7 @@ class DeckEntry:
     set_code: str
     number: str
     local: Path | None = None   # resolved path when the line names a local image
+    local_back: Path | None = None  # back face of a local double-faced card
 
     @property
     def is_local(self) -> bool:
@@ -273,6 +278,23 @@ def read_deck_list(path: Path) -> list[DeckEntry]:
         # Local-image line?  (mtgprint lines always carry a quantity, so a
         # leading number is optional here and just sets the instance count.)
         m = LOCAL_LINE_RE.match(line)
+        if m and "//" in m.group(2):
+            # Local double-faced card: "<qty> front.png // back.png"
+            qty_text, tail = m.groups()
+            front_raw, back_raw = (t.strip() for t in tail.split("//", 1))
+            front = _find_image_file(front_raw, path.parent)
+            back = _find_image_file(back_raw, path.parent)
+            if front is not None and back is not None:
+                qty = int(qty_text) if qty_text else 1
+                entries.append(DeckEntry(qty, tail.strip(), "local",
+                                         f"{front}|{back}", front, back))
+                continue
+            if _is_image_name(front_raw) or _is_image_name(back_raw):
+                missing = [r for r, p in ((front_raw, front), (back_raw, back))
+                           if p is None]
+                log_error(f"  [warn] line {lineno}: local image not found: "
+                          f"{', '.join(repr(r) for r in missing)}")
+                continue
         if m:
             qty_text, tail = m.groups()
             local = _find_image_file(tail, path.parent)
@@ -595,7 +617,8 @@ def local_is_final(size: tuple[int, int], dpi: int) -> bool:
 
 
 def stage_local(entry: DeckEntry, idx: int, width: int, dpi: int, scale: int,
-                images_dir: Path, force: bool) -> tuple[str, str, str] | None:
+                images_dir: Path, force: bool,
+                back: bool = False) -> tuple[str, str, str] | None:
     """Stage one local image into the images dir for the print pipeline.
 
     * "final" art (already at print resolution for `dpi`) is copied as-is and
@@ -604,12 +627,15 @@ def stage_local(entry: DeckEntry, idx: int, width: int, dpi: int, scale: int,
     * smaller images are copied (PNG) or converted to PNG (Pillow) so the
       shared Upscayl batch can upscale them like downloaded cards.
 
+    `back` stages the back face of a local double-faced card instead of the
+    front (file name suffixed ``_back``, like the downloaded DFC faces).
+
     Returns (file_name, "final"|"upscale", console note), or None on a
     problem that was already logged.
     """
-    src = entry.local
+    src = entry.local_back if back else entry.local
     assert src is not None
-    base = f"{idx:0{width}d}_{sanitize(src.stem)}"
+    base = f"{idx:0{width}d}_{sanitize(src.stem)}" + ("_back" if back else "")
     size = image_size(src)
     final = size is not None and local_is_final(size, dpi)
     dim = f"{size[0]}x{size[1]}" if size else "?"
@@ -841,7 +867,8 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
 
     * `out_pdf` (stampe.pdf): every NORMAL card instance, 9 per sheet.
     * `<out_pdf stem>-dfc.pdf` (stampe-dfc.pdf): the double-faced cards on
-      dedicated complementary sheets — all fronts, then all backs with the grid
+      dedicated complementary sheets — each fronts sheet followed by its backs
+      sheet (duplex page order), the backs with the grid
       mirrored left-right (back pos 3 <-> front pos 1) and the images straight,
       so turning the back sheet over and gluing it under the front sheet lines
       every back up with its own front.
@@ -894,14 +921,14 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
         (normal_paths[i:i + CARDS_PER_PAGE], False)
         for i in range(0, len(normal_paths), CARDS_PER_PAGE)
     ]
-    # DFC sheets: all fronts, then all backs; back chunk k mirrors the grid of
-    # front chunk k (same slots, left-right reversed) so the sheets are
-    # complementary for gluing.  Back images stay straight (not mirrored).
-    front_pages = [(front_paths[i:i + CARDS_PER_PAGE], False)
-                   for i in range(0, len(front_paths), CARDS_PER_PAGE)]
-    back_pages = [(back_paths[i:i + CARDS_PER_PAGE], True)   # mirror positions
-                  for i in range(0, len(back_paths), CARDS_PER_PAGE)]
-    dfc_pages = front_pages + back_pages
+    # DFC sheets: front sheet k immediately followed by its back sheet k, whose
+    # grid mirrors the front's (same slots, left-right reversed): duplex
+    # printing (long-edge flip) puts every back under its front, and the
+    # pairs stay complementary for gluing.  Back images stay straight.
+    dfc_pages: list[tuple[list[Path], bool]] = []
+    for i in range(0, len(front_paths), CARDS_PER_PAGE):
+        dfc_pages.append((front_paths[i:i + CARDS_PER_PAGE], False))
+        dfc_pages.append((back_paths[i:i + CARDS_PER_PAGE], True))  # mirrored grid
 
     n_normal = n_dfc = 0
     if normal_pages:
@@ -988,6 +1015,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--price", type=float, default=PRICE_PER_PRINT,
                     help=f"price per card print in EUR (default: {PRICE_PER_PRINT:g}; "
                          f"double-faced cards count as 2 prints)")
+    ap.add_argument("--holo", action="store_true",
+                    help=f"holographic paper: price per print x{HOLO_PRICE_FACTOR}")
     ap.add_argument("--dry-run", action="store_true",
                     help="resolve cards and print the plan, download nothing")
     return ap.parse_args(argv)
@@ -1063,12 +1092,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(f"dry run: {len(jobs)} image(s) would be downloaded to {images_dir}")
         for _key, (_idx, entry) in local_sources.items():
-            size = image_size(entry.local)
-            how = ("used as-is" if size and local_is_final(size, args.dpi)
-                   else f"upscaled x{args.scale}")
-            dim = f"{size[0]}x{size[1]}" if size else "size unknown"
-            print(f"  plan  local {entry.local} ({dim}, {how})"
-                  + (f" x{entry.qty}" if entry.qty > 1 else ""))
+            for face in (entry.local, entry.local_back):
+                if face is None:
+                    continue
+                size = image_size(face)
+                how = ("used as-is" if size and local_is_final(size, args.dpi)
+                       else f"upscaled x{args.scale}")
+                dim = f"{size[0]}x{size[1]}" if size else "size unknown"
+                print(f"  plan  local {face} ({dim}, {how})"
+                      + (f" x{entry.qty}" if entry.qty > 1 else ""))
         return 0
 
     # 3) Stage the local images into images/ (copied from disk, no download).
@@ -1078,16 +1110,22 @@ def main(argv: list[str] | None = None) -> int:
     failures = 0
     finals: set[str] = set()             # staged names that must skip Upscayl
     for (key, (idx, entry)) in local_sources.items():
-        staged = stage_local(entry, idx, width, args.dpi, args.scale,
-                             images_dir, args.force)
-        if staged is None:
+        faces = [False, True] if entry.local_back is not None else [False]
+        names: list[str] = []
+        for back in faces:                 # front, then the back of a local DFC
+            staged = stage_local(entry, idx, width, args.dpi, args.scale,
+                                 images_dir, args.force, back)
+            if staged is None:
+                break
+            fname, kind, note = staged
+            names.append(fname)
+            if kind == "final":
+                finals.add(fname)
+            print(note)
+        if len(names) != len(faces):
             failures += 1
             continue
-        fname, kind, note = staged
-        card_files[key] = [fname]
-        if kind == "final":
-            finals.add(fname)
-        print(note)
+        card_files[key] = names            # 2 names = double-faced (front, back)
 
     # 4) Download the Scryfall images.
     if jobs:
@@ -1149,6 +1187,9 @@ def main(argv: list[str] | None = None) -> int:
                               f"only the first two are printed")
                 dfc_pairs.append((files[0], files[1]))
     prints = len(normal_items) + 2 * len(dfc_pairs)
+    if args.holo:
+        args.price *= HOLO_PRICE_FACTOR
+        print(f"Holographic paper: {args.price:.2f} EUR per print")
     total = prints * args.price
     print(f"Price: {prints} print(s) ({len(normal_items)} normal + "
           f"{len(dfc_pairs)} double-faced x2) x {args.price:.2f} EUR = {total:.2f} EUR")
