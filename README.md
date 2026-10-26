@@ -136,6 +136,7 @@ python mtg_deck_images.py DECK.txt [options]
 | `--no-cut-lines` | do not draw the dashed cut lines on the sheets |
 | `--holo` | holographic paper: price per print ×2 (double-faced cards: fronts only) |
 | `--holo-backs` | with `--holo`, the double-faced backs are holographic too |
+| `--no-price-label` | no price at the bottom of the PDF pages (still shown on the console) |
 | `--duplex` | `stampe-dfc.pdf` alternates fronts/backs sheets instead of all fronts then all backs |
 | `--price EUR` | price per card print, shown in the console and in the PDF header (default **0.25**; double-faced cards count as 2 prints) |
 | `--dry-run` | resolve every card and print the plan, download nothing |
