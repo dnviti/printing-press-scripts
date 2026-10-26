@@ -4,6 +4,35 @@ Automation scripts for photo printing. **This repository stores only scripts,
 documentation and the launcher — no photos, images or assets** (those stay in
 the working folder and are excluded via `.gitignore`).
 
+## mtg_custom_card.py
+
+Print-ready **duplex PDF for one custom card** (e.g. an MTGcardBuilder.com
+export): page 1 = fronts, page 2 = the **official Magic card back**, 9 copies
+per A4 sheet (`--copies`), 63.5 × 88.9 mm, same generated ~1 mm bleed and cut
+lines as `mtg_deck_images.py`.
+
+- **Front**: the credit line in the bottom black border
+  (`NOT FOR SALE   MTGcardBuilder.com`) is removed and `NOT FOR SALE` is
+  written back centred, same height and colour (`--front-text`,
+  `--keep-front-border`). Transparent rounded corners become black.
+- **Back**: `--back IMAGE`, or without it the official back is downloaded from
+  Scryfall; `NOT FOR SALE` is written in its bottom border (`--back-text`).
+- **Alignment**: the PDF page is the whole A4 sheet and the back page mirrors
+  the grid left-right around the sheet centre, so **duplex with long-edge
+  flip** puts every back under its front. The same holds when the two pages
+  are printed on separate sheets (sticker paper: its reverse is the liner)
+  and the back sheet, turned over along the long edge, is stuck onto the
+  front sheet. Print at **100% / actual size**.
+
+```
+python mtg_custom_card.py black-fra.png                 # back from Scryfall
+python mtg_custom_card.py black-fra.png --back back.png --copies 3
+run-custom-card.bat black-fra.png
+```
+
+Output next to the front image: `<front>-stampa.pdf` plus
+`<front>-front.png` / `<front>-back.png` (the processed card faces).
+
 ## mtg_deck_images.py
 
 Downloads card images for an **mtgprint-format deck list** from
