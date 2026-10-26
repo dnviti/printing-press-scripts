@@ -861,7 +861,8 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
                     gap_override: float | None = None,
                     fallback_dir: Path | None = None,
                     back_price: float | None = None,
-                    duplex: bool = False) -> tuple[int, int]:
+                    duplex: bool = False,
+                    price_label: bool = True) -> tuple[int, int]:
     """Write the two print PDFs from the instance manifest.
 
     The page is the printer's printable area (A4 minus the automatic border
@@ -945,7 +946,8 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
         price_text = f"{len(normal_paths)} cards x {price:.2f} EUR" \
                      f" = {normal_price:.2f} EUR"
         n_normal = _write_pdf(normal_pages, out_pdf, dpi, page_w_mm, page_h_mm,
-                              gap_mm, bleed_mm, cut_marks, deck_name, price_text)
+                              gap_mm, bleed_mm, cut_marks, deck_name,
+                              price_text if price_label else None)
         print(f"made  {out_pdf}  ({n_normal} page(s), {dpi} dpi, 9 cards/page, "
               f"{len(normal_paths)} normal instance(s), {normal_price:.2f} EUR)")
     elif normal_paths:
@@ -962,7 +964,8 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
             price_text = f"{len(dfc)} fronts x {price:.2f} + {len(dfc)} backs" \
                          f" x {bp:.2f} EUR = {dfc_price:.2f} EUR"
         n_dfc = _write_pdf(dfc_pages, dfc_pdf, dpi, page_w_mm, page_h_mm,
-                           gap_mm, bleed_mm, cut_marks, deck_name, price_text)
+                           gap_mm, bleed_mm, cut_marks, deck_name,
+                           price_text if price_label else None)
         print(f"made  {dfc_pdf}  ({n_dfc} page(s), {dpi} dpi, 9 cards/page, "
               f"{len(dfc)} double-faced instance(s), {dfc_price:.2f} EUR, "
               f"backs with mirrored grid)")
@@ -1034,6 +1037,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          f"(double-faced cards: fronts only, see --holo-backs)")
     ap.add_argument("--holo-backs", action="store_true",
                     help="with --holo, the double-faced backs are holographic too")
+    ap.add_argument("--no-price-label", action="store_true",
+                    help="do not print the price at the bottom of the PDF pages "
+                         "(it is still computed and shown on the console)")
     ap.add_argument("--duplex", action="store_true",
                     help="stampe-dfc.pdf alternates fronts/backs sheets (duplex, "
                          "long-edge flip) instead of all fronts then all backs")
@@ -1240,7 +1246,8 @@ def main(argv: list[str] | None = None) -> int:
                                                    normal_items, dfc_pairs,
                                                    args.price, args.deck.name,
                                                    args.gap, images_dir,
-                                                   back_price, args.duplex)
+                                                   back_price, args.duplex,
+                                                   not args.no_price_label)
             if pdf_pages == 0 and dfc_pages == 0:
                 failures += 1
 
