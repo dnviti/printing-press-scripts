@@ -64,8 +64,9 @@ the source deck file sits top-left, the page number (x/y) top-right, and the
 print price for that PDF at the bottom.
 
 Double-faced cards get their OWN PDF ("stampe-dfc.pdf") with dedicated
-complementary sheets: each fronts sheet is followed by its backs sheet
-(page order front, back, front, back, ... ready for duplex printing).  The back sheets mirror the GRID left-right (back position 3
+complementary sheets: all fronts on one group of sheets, all backs on a
+matching group (``--duplex`` alternates them instead: front, back, front,
+back, ... for duplex printing).  The back sheets mirror the GRID left-right (back position 3
 <-> front position 1, etc.) while keeping the images straight, so when the
 back sheet is turned over and glued under the front sheet every back lines up
 with its own front and reads correctly.
@@ -858,7 +859,9 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
                     normal: list[str], dfc_pairs: list[tuple[str, str]],
                     price: float, deck_name: str,
                     gap_override: float | None = None,
-                    fallback_dir: Path | None = None) -> tuple[int, int]:
+                    fallback_dir: Path | None = None,
+                    back_price: float | None = None,
+                    duplex: bool = False) -> tuple[int, int]:
     """Write the two print PDFs from the instance manifest.
 
     The page is the printer's printable area (A4 minus the automatic border
@@ -867,11 +870,13 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
 
     * `out_pdf` (stampe.pdf): every NORMAL card instance, 9 per sheet.
     * `<out_pdf stem>-dfc.pdf` (stampe-dfc.pdf): the double-faced cards on
-      dedicated complementary sheets — each fronts sheet followed by its backs
-      sheet (duplex page order), the backs with the grid
+      dedicated complementary sheets — all fronts, then all backs (with
+      `duplex` each fronts sheet is followed by its backs sheet), the backs
+      with the grid
       mirrored left-right (back pos 3 <-> front pos 1) and the images straight,
       so turning the back sheet over and gluing it under the front sheet lines
-      every back up with its own front.
+      every back up with its own front.  The fronts are priced at `price`
+      per print, the backs at `back_price` (default: `price`).
 
     Both get the generated bleed ring and the dashed sharp corner marks.
     `fallback_dir` is searched when a manifest file is missing from `src_dir`
@@ -921,14 +926,18 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
         (normal_paths[i:i + CARDS_PER_PAGE], False)
         for i in range(0, len(normal_paths), CARDS_PER_PAGE)
     ]
-    # DFC sheets: front sheet k immediately followed by its back sheet k, whose
-    # grid mirrors the front's (same slots, left-right reversed): duplex
-    # printing (long-edge flip) puts every back under its front, and the
-    # pairs stay complementary for gluing.  Back images stay straight.
-    dfc_pages: list[tuple[list[Path], bool]] = []
-    for i in range(0, len(front_paths), CARDS_PER_PAGE):
-        dfc_pages.append((front_paths[i:i + CARDS_PER_PAGE], False))
-        dfc_pages.append((back_paths[i:i + CARDS_PER_PAGE], True))  # mirrored grid
+    # DFC sheets: all fronts, then all backs; back chunk k mirrors the grid of
+    # front chunk k (same slots, left-right reversed) so the sheets are
+    # complementary for gluing.  Back images stay straight (not mirrored).
+    # `duplex` alternates front sheet k / back sheet k instead (long-edge flip).
+    front_pages = [(front_paths[i:i + CARDS_PER_PAGE], False)
+                   for i in range(0, len(front_paths), CARDS_PER_PAGE)]
+    back_pages = [(back_paths[i:i + CARDS_PER_PAGE], True)   # mirror positions
+                  for i in range(0, len(back_paths), CARDS_PER_PAGE)]
+    if duplex:
+        dfc_pages = [p for pair in zip(front_pages, back_pages) for p in pair]
+    else:
+        dfc_pages = front_pages + back_pages
 
     n_normal = n_dfc = 0
     if normal_pages:
@@ -944,9 +953,14 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
 
     if dfc_pages:
         dfc_pdf = out_pdf.with_name(out_pdf.stem + "-dfc" + out_pdf.suffix)
-        dfc_price = 2 * len(dfc) * price
-        price_text = f"{len(dfc)} double-faced (x2) x {price:.2f} EUR" \
-                     f" = {dfc_price:.2f} EUR"
+        bp = price if back_price is None else back_price
+        dfc_price = len(dfc) * (price + bp)
+        if bp == price:
+            price_text = f"{len(dfc)} double-faced (x2) x {price:.2f} EUR" \
+                         f" = {dfc_price:.2f} EUR"
+        else:
+            price_text = f"{len(dfc)} fronts x {price:.2f} + {len(dfc)} backs" \
+                         f" x {bp:.2f} EUR = {dfc_price:.2f} EUR"
         n_dfc = _write_pdf(dfc_pages, dfc_pdf, dpi, page_w_mm, page_h_mm,
                            gap_mm, bleed_mm, cut_marks, deck_name, price_text)
         print(f"made  {dfc_pdf}  ({n_dfc} page(s), {dpi} dpi, 9 cards/page, "
@@ -1016,7 +1030,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help=f"price per card print in EUR (default: {PRICE_PER_PRINT:g}; "
                          f"double-faced cards count as 2 prints)")
     ap.add_argument("--holo", action="store_true",
-                    help=f"holographic paper: price per print x{HOLO_PRICE_FACTOR}")
+                    help=f"holographic paper: price per print x{HOLO_PRICE_FACTOR} "
+                         f"(double-faced cards: fronts only, see --holo-backs)")
+    ap.add_argument("--holo-backs", action="store_true",
+                    help="with --holo, the double-faced backs are holographic too")
+    ap.add_argument("--duplex", action="store_true",
+                    help="stampe-dfc.pdf alternates fronts/backs sheets (duplex, "
+                         "long-edge flip) instead of all fronts then all backs")
     ap.add_argument("--dry-run", action="store_true",
                     help="resolve cards and print the plan, download nothing")
     return ap.parse_args(argv)
@@ -1187,12 +1207,18 @@ def main(argv: list[str] | None = None) -> int:
                               f"only the first two are printed")
                 dfc_pairs.append((files[0], files[1]))
     prints = len(normal_items) + 2 * len(dfc_pairs)
+    back_price = args.price                # DFC backs: plain paper unless --holo-backs
     if args.holo:
         args.price *= HOLO_PRICE_FACTOR
-        print(f"Holographic paper: {args.price:.2f} EUR per print")
-    total = prints * args.price
+        if args.holo_backs:
+            back_price = args.price
+        print(f"Holographic paper: {args.price:.2f} EUR per print"
+              + ("" if args.holo_backs or not dfc_pairs
+                 else f" (double-faced backs on plain paper: {back_price:.2f} EUR)"))
+    total = (len(normal_items) + len(dfc_pairs)) * args.price \
+        + len(dfc_pairs) * back_price
     print(f"Price: {prints} print(s) ({len(normal_items)} normal + "
-          f"{len(dfc_pairs)} double-faced x2) x {args.price:.2f} EUR = {total:.2f} EUR")
+          f"{len(dfc_pairs)} double-faced x2) = {total:.2f} EUR")
 
     # 7) Cards PDF: 9 cards per A4 sheet, dashed sharp corner cut-marks outside
     #    the cut, 1200 dpi by default.  Built from the upscaled images when
@@ -1213,7 +1239,8 @@ def main(argv: list[str] | None = None) -> int:
                                                    not args.no_cut_lines,
                                                    normal_items, dfc_pairs,
                                                    args.price, args.deck.name,
-                                                   args.gap, images_dir)
+                                                   args.gap, images_dir,
+                                                   back_price, args.duplex)
             if pdf_pages == 0 and dfc_pages == 0:
                 failures += 1
 

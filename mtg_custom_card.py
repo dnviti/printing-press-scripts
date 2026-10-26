@@ -19,11 +19,13 @@ mtg_deck_images.py pipeline (same sheets, bleed, cut lines and price).
 * DECK: writes ``<front>-deck.txt`` with the line
   ``<copies> <front>-front.png // <front>-back.png`` (a local double-faced
   card) and runs mtg_deck_images.py on it: the result is
-  ``<front>-deck_images/stampe-dfc.pdf`` — fronts sheet, then backs sheet
-  with the grid mirrored left-right (duplex long-edge flip, or two sheets
-  stuck back to back), priced as 2 prints per card.  ``--copies`` is
-  rounded up to full 9-card sheets (``--no-fill`` keeps it exact);
-  ``--holo`` (passed on) doubles the price for holographic paper.
+  ``<front>-deck_images/stampe-dfc.pdf`` — all fronts sheets, then all
+  backs sheets with the grid mirrored left-right (the backs sheet, turned
+  over along the long edge and glued under its fronts sheet, lines every
+  back up; ``--duplex`` alternates the sheets for duplex printing), priced
+  as 2 prints per card.  ``--copies`` is rounded up to full 9-card sheets
+  (``--no-fill`` keeps it exact); ``--holo`` (passed on) doubles the price
+  of the holographic fronts (``--holo-backs``: backs too).
 
 Usage::
 
