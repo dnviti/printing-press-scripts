@@ -4,11 +4,9 @@
 mtg_custom_card.py
 ==================
 
-Print-ready DUPLEX PDF for a custom Magic card (e.g. an MTGcardBuilder.com
-export): page 1 = fronts, page 2 = the official Magic card back, both with
-"NOT FOR SALE" on them.
-
-What it does:
+Prepare a custom Magic card (e.g. an MTGcardBuilder.com export) for
+printing with its official back, then build the PDF with the official
+mtg_deck_images.py pipeline (same sheets, bleed, cut lines and price).
 
 * FRONT: removes the credit line printed in the bottom black border
   (``NOT FOR SALE   MTGcardBuilder.com``) and writes ``NOT FOR SALE`` back,
@@ -18,26 +16,17 @@ What it does:
 * BACK: the official card back (``--back IMAGE``; without it the standard
   back is downloaded from Scryfall) with ``NOT FOR SALE`` written in the
   bottom border (``--back-text``).
-* PDF: A4 pages at ``--dpi`` (default 1200), ``--copies`` cards (default 9,
-  a full 3x3 sheet) at 63.5 x 88.9 mm with the same generated ~1 mm bleed and
-  cut lines as mtg_deck_images.py.  The back page mirrors the grid
-  left-right around the A4 centre, so:
-
-  - duplex printing with **long-edge flip** puts every back under its front;
-  - printing the two pages on separate sheets (e.g. sticker paper, whose
-    reverse is the liner) and sticking the back sheet, turned over along
-    the long edge, onto the front sheet lines them up the same way.
-
-  The PDF page is the WHOLE A4 sheet (not the printable area), so front and
-  back are symmetric around the sheet centre: print at **100% / actual size**,
-  never "fit to page".
+* DECK: writes ``<front>-deck.txt`` with the line
+  ``<copies> <front>-front.png // <front>-back.png`` (a local double-faced
+  card) and runs mtg_deck_images.py on it: the result is
+  ``<front>-deck_images/stampe-dfc.pdf`` — fronts sheet, then backs sheet
+  with the grid mirrored left-right (duplex long-edge flip, or two sheets
+  stuck back to back), priced as 2 prints per card.
 
 Usage::
 
-    python mtg_custom_card.py FRONT.png [--back BACK.png] [options]
-
-Output (default next to FRONT): ``<front>-stampa.pdf`` plus the processed
-``<front>-front.png`` / ``<front>-back.png`` for checking.
+    python mtg_custom_card.py FRONT.png [--back BACK.png] [--copies 9]
+                              [any mtg_deck_images.py option, e.g. --no-upscale]
 """
 
 from __future__ import annotations
@@ -59,7 +48,6 @@ BACK_URLS = [
     f"https://backs.scryfall.io/png/0/a/{SCRYFALL_BACK_ID}.png",
     f"https://backs.scryfall.io/large/0/a/{SCRYFALL_BACK_ID}.jpg",
 ]
-A4_W_MM, A4_H_MM = 210.0, 297.0
 DEFAULT_TEXT = "NOT FOR SALE"
 # Serif fonts close to the Times used by MTGcardBuilder (first found wins)
 SERIF_FONTS = [
@@ -187,60 +175,15 @@ def make_back(img: Image.Image, size: tuple[int, int], text: str) -> Image.Image
     return img
 
 
-def write_pdf(front: Path, back: Path, out_pdf: Path, copies: int, dpi: int,
-              bleed_mm: float, cut_lines: bool, label: str) -> None:
-    """Two A4 pages (fronts, backs with the grid mirrored left-right).
-    The raster is the whole A4 sheet, so the mirror axis is the sheet centre."""
-    page_w, page_h, gap_mm, bleed_mm, _note = mdi.sheet_layout(0.0, bleed_mm)
-    gap_px = round(gap_mm * dpi / 25.4)
-    pages = []
-    for paths, mirror, side in (([front] * copies, False, "FRONTE"),
-                                ([back] * copies, True, "RETRO (lato lungo)")):
-        jpeg, w, h = mdi._render_card_page(
-            paths, dpi, page_w, page_h, gap_px, bleed_mm, cut_lines, mirror,
-            header_left=f"{label} - {side}", header_right=None,
-            footer="stampa al 100% / dimensione reale")
-        pages.append((jpeg, w, h))
-    pt = 72.0 / 25.4
-    pw, ph = A4_W_MM * pt, A4_H_MM * pt
-    objs: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>",
-                         b"<< /Type /Pages /Kids [%s] /Count %d >>" % (
-                             b" ".join(b"%d 0 R" % (3 + 3 * i) for i in range(len(pages))),
-                             len(pages))]
-    for i, (jpeg, w, h) in enumerate(pages):
-        n = 3 + 3 * i
-        content = b"q %.3f 0 0 %.3f 0 0 cm /Im0 Do Q" % (pw, ph)
-        objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.3f %.3f] "
-                    b"/Resources << /XObject << /Im0 %d 0 R >> >> /Contents %d 0 R >>"
-                    % (pw, ph, n + 1, n + 2))
-        objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
-                    b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode "
-                    b"/Length %d >>\nstream\n%s\nendstream" % (w, h, len(jpeg), jpeg))
-        objs.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content))
-    with open(out_pdf, "wb") as f:
-        f.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-        offsets = []
-        for k, body in enumerate(objs, start=1):
-            offsets.append(f.tell())
-            f.write(b"%d 0 obj\n%s\nendobj\n" % (k, body))
-        xref = f.tell()
-        f.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1))
-        for off in offsets:
-            f.write(b"%010d 00000 n \n" % off)
-        f.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"
-                % (len(objs) + 1, xref))
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[str]]:
+    """Own options; everything else is passed on to mtg_deck_images.py."""
     ap = argparse.ArgumentParser(
-        description="Duplex print PDF (fronts + official back, NOT FOR SALE) "
-                    "for a custom MTG card.",
+        description="Custom MTG card + official back (NOT FOR SALE) printed "
+                    "through mtg_deck_images.py; unknown options are passed on.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("front", type=Path, help="card front image (full card, e.g. 1500x2100 PNG)")
     ap.add_argument("--back", type=Path, default=None,
                     help="card back image (default: official back from Scryfall)")
-    ap.add_argument("--out", type=Path, default=None,
-                    help="output PDF (default: <front>-stampa.pdf next to the front)")
     ap.add_argument("--front-text", default=DEFAULT_TEXT,
                     help="text written in the front bottom border in place of the credit line")
     ap.add_argument("--keep-front-border", action="store_true",
@@ -248,20 +191,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--back-text", default=DEFAULT_TEXT,
                     help="text written in the back bottom border ('' = none)")
     ap.add_argument("--copies", type=int, default=9, choices=range(1, 10),
-                    metavar="1-9", help="cards on the sheet")
-    ap.add_argument("--dpi", type=int, default=mdi.DEFAULT_DPI, help="PDF resolution")
-    ap.add_argument("--bleed", type=float, default=mdi.BLEED_MM,
-                    help="generated bleed ring around every card (mm)")
-    ap.add_argument("--no-cut-lines", action="store_true", help="no cut lines")
-    return ap.parse_args(argv)
+                    metavar="1-9", help="cards on the sheet (each = 2 prints)")
+    return ap.parse_known_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
+    args, passthrough = parse_args(argv)
     front_src = args.front
     stem = front_src.with_suffix("")
-    out_pdf = args.out or Path(f"{stem}-stampa.pdf")
     front_png, back_png = Path(f"{stem}-front.png"), Path(f"{stem}-back.png")
+    deck = Path(f"{stem}-deck.txt")
 
     front = flatten(Image.open(front_src))
     if not args.keep_front_border:
@@ -272,11 +211,10 @@ def main(argv: list[str] | None = None) -> int:
     back = make_back(back_src, front.size, args.back_text)
     back.save(back_png)
 
-    write_pdf(front_png, back_png, out_pdf, args.copies, args.dpi, args.bleed,
-              not args.no_cut_lines, front_src.stem)
-    print(f"PDF: {out_pdf}  (A4, page 1 fronts, page 2 backs mirrored; "
-          f"duplex long-edge flip, print at 100%)")
-    return 0
+    deck.write_text(f"{args.copies} {front_png.name} // {back_png.name}\n",
+                    encoding="utf-8")
+    print(f"Deck: {deck} -> mtg_deck_images.py")
+    return mdi.main([str(deck), *passthrough])
 
 
 if __name__ == "__main__":

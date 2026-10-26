@@ -6,10 +6,9 @@ the working folder and are excluded via `.gitignore`).
 
 ## mtg_custom_card.py
 
-Print-ready **duplex PDF for one custom card** (e.g. an MTGcardBuilder.com
-export): page 1 = fronts, page 2 = the **official Magic card back**, 9 copies
-per A4 sheet (`--copies`), 63.5 × 88.9 mm, same generated ~1 mm bleed and cut
-lines as `mtg_deck_images.py`.
+Prepares **one custom card** (e.g. an MTGcardBuilder.com export) with the
+**official Magic card back** and prints it through `mtg_deck_images.py`
+(same sheets, bleed, cut lines, Upscayl and **price**).
 
 - **Front**: the credit line in the bottom black border
   (`NOT FOR SALE   MTGcardBuilder.com`) is removed and `NOT FOR SALE` is
@@ -17,21 +16,19 @@ lines as `mtg_deck_images.py`.
   `--keep-front-border`). Transparent rounded corners become black.
 - **Back**: `--back IMAGE`, or without it the official back is downloaded from
   Scryfall; `NOT FOR SALE` is written in its bottom border (`--back-text`).
-- **Alignment**: the PDF page is the whole A4 sheet and the back page mirrors
-  the grid left-right around the sheet centre, so **duplex with long-edge
-  flip** puts every back under its front. The same holds when the two pages
-  are printed on separate sheets (sticker paper: its reverse is the liner)
-  and the back sheet, turned over along the long edge, is stuck onto the
-  front sheet. Print at **100% / actual size**.
+- **Deck**: writes `<front>-deck.txt` with `9 <front>-front.png // <front>-back.png`
+  (`--copies`) and runs `mtg_deck_images.py` on it; every other option
+  (`--no-upscale`, `--price`, `--dpi`, `--out`, …) is passed on. Result:
+  `stampe-dfc.pdf` — fronts sheet, then backs sheet with the grid mirrored
+  left-right, so **duplex with long-edge flip** (or two sheets stuck back to
+  back, e.g. sticker paper) lines every back up with its front. Each card
+  counts as 2 prints.
 
 ```
 python mtg_custom_card.py black-fra.png                 # back from Scryfall
 python mtg_custom_card.py black-fra.png --back back.png --copies 3
 run-custom-card.bat black-fra.png
 ```
-
-Output next to the front image: `<front>-stampa.pdf` plus
-`<front>-front.png` / `<front>-back.png` (the processed card faces).
 
 ## mtg_deck_images.py
 
@@ -84,7 +81,12 @@ downloaded and the file is printed like a normal single-face card:
 ```text
 <quantity> <path to the image>      9 C:\Users\me\designs\teto-angel.png
 <path to the image>                 a bare path means 1 instance
+<quantity> <front> // <back>        9 black-fra-front.png // black-fra-back.png
 ```
+
+A `front // back` line is a local **double-faced** card (e.g. a custom card
+with its own back): it goes to `stampe-dfc.pdf` with the Scryfall
+double-faced cards and counts as 2 prints.
 
 The path is tried as written, then relative to the deck file's folder, then
 the current directory (an example is `letizia-design.txt`). Quantity, price,
