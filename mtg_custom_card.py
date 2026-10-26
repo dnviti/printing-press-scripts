@@ -159,7 +159,7 @@ def fetch_back() -> Image.Image:
 def make_back(img: Image.Image, size: tuple[int, int], text: str) -> Image.Image:
     """Card back resized to the front's pixel size, `text` in the bottom
     border (light, bold serif, ~2.2% of the card height)."""
-    small = img.width * 2 < size[0]
+    small = img.width * 3 < size[0]
     img = flatten(img).resize(size, Image.LANCZOS)
     if small:                                # low-res back: soften the blur
         print(f"  [back] low-resolution back upscaled: use a "
@@ -168,8 +168,8 @@ def make_back(img: Image.Image, size: tuple[int, int], text: str) -> Image.Image
     if text:
         w, h = size
         cap_h = round(h * 0.016)
-        # centred in the brown border under the DECKMASTER banner
-        cap_top = round(h * 0.9655) - cap_h // 2
+        # centred in the outer black border, under the gold frame
+        cap_top = round(h * 0.982) - cap_h // 2
         draw_centered_caps(img, text, cap_top, cap_h, (236, 226, 200),
                            SERIF_BOLD_FONTS)
     return img
