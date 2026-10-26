@@ -20,10 +20,11 @@ Prepares **one custom card** (e.g. an MTGcardBuilder.com export) with the
   (`--copies`, rounded up to full 9-card sheets; `--no-fill` keeps it exact)
   and runs `mtg_deck_images.py` on it; every other option
   (`--no-upscale`, `--price`, `--dpi`, `--out`, …) is passed on. Result:
-  `stampe-dfc.pdf` — fronts sheet, then backs sheet with the grid mirrored
-  left-right, so **duplex with long-edge flip** (or two sheets stuck back to
-  back, e.g. sticker paper) lines every back up with its front. Each card
-  counts as 2 prints.
+  `stampe-dfc.pdf` — all fronts sheets, then all backs sheets with the grid
+  mirrored left-right, so a backs sheet turned over along the long edge and
+  glued under its fronts sheet lines every back up with its front
+  (`--duplex` alternates the sheets for duplex printing). Each card counts as
+  2 prints; `--holo` doubles the fronts' price (`--holo-backs`: backs too).
 
 ```
 python mtg_custom_card.py black-fra.png                 # back from Scryfall
@@ -47,9 +48,8 @@ at **1200 dpi**:
   (0.25 mm thick, never over a card, extending to the page borders — ideal for
   cutting with a press + die).
 - **`stampe-dfc.pdf`** — the **double-faced cards** on dedicated
-  complementary sheets: each fronts sheet followed by its backs sheet (page
-  order front, back, front, back… ready for **duplex, long-edge flip**). The
-  back sheets mirror the
+  complementary sheets: all fronts, then all backs (`--duplex` alternates
+  them for **duplex, long-edge flip**). The back sheets mirror the
   **grid** left-right (back position 3 ↔ front position 1, …) while the images
   stay straight, so turning the back sheet over and gluing it under the front
   sheet lines every back up with its own front.
@@ -134,7 +134,9 @@ python mtg_deck_images.py DECK.txt [options]
 | `--printer-margin MM` | automatic margin the printer adds on each sheet border: the PDF page becomes the printable area, so cards always print at 63.5 × 88.9 mm (default **4**; `0` = borderless printer) |
 | `--gap MM` | space between cards so the bleed rings fit (default: auto) |
 | `--no-cut-lines` | do not draw the dashed cut lines on the sheets |
-| `--holo` | holographic paper: price per print ×2 |
+| `--holo` | holographic paper: price per print ×2 (double-faced cards: fronts only) |
+| `--holo-backs` | with `--holo`, the double-faced backs are holographic too |
+| `--duplex` | `stampe-dfc.pdf` alternates fronts/backs sheets instead of all fronts then all backs |
 | `--price EUR` | price per card print, shown in the console and in the PDF header (default **0.25**; double-faced cards count as 2 prints) |
 | `--dry-run` | resolve every card and print the plan, download nothing |
 
@@ -152,9 +154,9 @@ python mtg_deck_images.py DECK.txt [options]
   card listed twice or with qty > 1 appears that many times in `stampe.pdf`.
   Downloads/upscaling stay deduplicated (one image per unique card) — only the
   PDF repeats the images.
-- **Double-faced cards live in their own PDF (`stampe-dfc.pdf`)**: each DFC
-  fronts sheet is followed by its matching backs sheet (duplex page order:
-  front, back, front, back…; long-edge flip). The back sheets
+- **Double-faced cards live in their own PDF (`stampe-dfc.pdf`)**: all DFC
+  fronts on their sheets, then all backs on matching sheets (`--duplex`:
+  front, back, front, back… for long-edge flip). The back sheets
   mirror the **grid left-right** (back position 3 ↔ front position 1, …) while
   the back images stay **straight** — print both, turn the back sheet over and
   glue it under the front sheet, and every back lands exactly under its own
