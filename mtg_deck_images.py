@@ -64,8 +64,8 @@ the source deck file sits top-left, the page number (x/y) top-right, and the
 print price for that PDF at the bottom.
 
 Double-faced cards get their OWN PDF ("stampe-dfc.pdf") with dedicated
-complementary sheets: all fronts on one group of sheets, all backs on a
-matching group.  The back sheets mirror the GRID left-right (back position 3
+complementary sheets: each fronts sheet is followed by its backs sheet
+(page order front, back, front, back, ... ready for duplex printing).  The back sheets mirror the GRID left-right (back position 3
 <-> front position 1, etc.) while keeping the images straight, so when the
 back sheet is turned over and glued under the front sheet every back lines up
 with its own front and reads correctly.
@@ -128,6 +128,7 @@ MARK_WIDTH_MM = 0.25                      # cut-line thickness (half of the prev
 MARK_COLOR = (0, 0, 0)                    # black cut lines
 DEFAULT_DPI = 1200
 PRICE_PER_PRINT = 0.25                   # EUR per card print (DFC = 2 prints)
+HOLO_PRICE_FACTOR = 2                    # holographic paper costs double (--holo)
 FOOTER_SIZE_PT = 9                       # price footer text size (points)
 FOOTER_COLOR = (110, 110, 110)           # grey footer text
 
@@ -866,7 +867,8 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
 
     * `out_pdf` (stampe.pdf): every NORMAL card instance, 9 per sheet.
     * `<out_pdf stem>-dfc.pdf` (stampe-dfc.pdf): the double-faced cards on
-      dedicated complementary sheets — all fronts, then all backs with the grid
+      dedicated complementary sheets — each fronts sheet followed by its backs
+      sheet (duplex page order), the backs with the grid
       mirrored left-right (back pos 3 <-> front pos 1) and the images straight,
       so turning the back sheet over and gluing it under the front sheet lines
       every back up with its own front.
@@ -919,14 +921,14 @@ def build_cards_pdf(src_dir: Path, out_pdf: Path, dpi: int,
         (normal_paths[i:i + CARDS_PER_PAGE], False)
         for i in range(0, len(normal_paths), CARDS_PER_PAGE)
     ]
-    # DFC sheets: all fronts, then all backs; back chunk k mirrors the grid of
-    # front chunk k (same slots, left-right reversed) so the sheets are
-    # complementary for gluing.  Back images stay straight (not mirrored).
-    front_pages = [(front_paths[i:i + CARDS_PER_PAGE], False)
-                   for i in range(0, len(front_paths), CARDS_PER_PAGE)]
-    back_pages = [(back_paths[i:i + CARDS_PER_PAGE], True)   # mirror positions
-                  for i in range(0, len(back_paths), CARDS_PER_PAGE)]
-    dfc_pages = front_pages + back_pages
+    # DFC sheets: front sheet k immediately followed by its back sheet k, whose
+    # grid mirrors the front's (same slots, left-right reversed): duplex
+    # printing (long-edge flip) puts every back under its front, and the
+    # pairs stay complementary for gluing.  Back images stay straight.
+    dfc_pages: list[tuple[list[Path], bool]] = []
+    for i in range(0, len(front_paths), CARDS_PER_PAGE):
+        dfc_pages.append((front_paths[i:i + CARDS_PER_PAGE], False))
+        dfc_pages.append((back_paths[i:i + CARDS_PER_PAGE], True))  # mirrored grid
 
     n_normal = n_dfc = 0
     if normal_pages:
@@ -1013,6 +1015,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--price", type=float, default=PRICE_PER_PRINT,
                     help=f"price per card print in EUR (default: {PRICE_PER_PRINT:g}; "
                          f"double-faced cards count as 2 prints)")
+    ap.add_argument("--holo", action="store_true",
+                    help=f"holographic paper: price per print x{HOLO_PRICE_FACTOR}")
     ap.add_argument("--dry-run", action="store_true",
                     help="resolve cards and print the plan, download nothing")
     return ap.parse_args(argv)
@@ -1183,6 +1187,9 @@ def main(argv: list[str] | None = None) -> int:
                               f"only the first two are printed")
                 dfc_pairs.append((files[0], files[1]))
     prints = len(normal_items) + 2 * len(dfc_pairs)
+    if args.holo:
+        args.price *= HOLO_PRICE_FACTOR
+        print(f"Holographic paper: {args.price:.2f} EUR per print")
     total = prints * args.price
     print(f"Price: {prints} print(s) ({len(normal_items)} normal + "
           f"{len(dfc_pairs)} double-faced x2) x {args.price:.2f} EUR = {total:.2f} EUR")

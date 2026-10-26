@@ -21,11 +21,13 @@ mtg_deck_images.py pipeline (same sheets, bleed, cut lines and price).
   card) and runs mtg_deck_images.py on it: the result is
   ``<front>-deck_images/stampe-dfc.pdf`` — fronts sheet, then backs sheet
   with the grid mirrored left-right (duplex long-edge flip, or two sheets
-  stuck back to back), priced as 2 prints per card.
+  stuck back to back), priced as 2 prints per card.  ``--copies`` is
+  rounded up to full 9-card sheets (``--no-fill`` keeps it exact);
+  ``--holo`` (passed on) doubles the price for holographic paper.
 
 Usage::
 
-    python mtg_custom_card.py FRONT.png [--back BACK.png] [--copies 9]
+    python mtg_custom_card.py FRONT.png [--back BACK.png] [--copies 65] [--holo]
                               [any mtg_deck_images.py option, e.g. --no-upscale]
 """
 
@@ -190,8 +192,11 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                     help="do not touch the front's bottom border")
     ap.add_argument("--back-text", default=DEFAULT_TEXT,
                     help="text written in the back bottom border ('' = none)")
-    ap.add_argument("--copies", type=int, default=9, choices=range(1, 10),
-                    metavar="1-9", help="cards on the sheet (each = 2 prints)")
+    ap.add_argument("--copies", type=int, default=9,
+                    help="cards to print (each = 2 prints); rounded UP to full "
+                         "9-card sheets unless --no-fill")
+    ap.add_argument("--no-fill", action="store_true",
+                    help="print exactly --copies, even if the last sheet is not full")
     return ap.parse_known_args(argv)
 
 
@@ -211,7 +216,13 @@ def main(argv: list[str] | None = None) -> int:
     back = make_back(back_src, front.size, args.back_text)
     back.save(back_png)
 
-    deck.write_text(f"{args.copies} {front_png.name} // {back_png.name}\n",
+    copies = max(1, args.copies)
+    if not args.no_fill:                     # never leave a half-empty sheet
+        per = mdi.CARDS_PER_PAGE
+        copies = -(-copies // per) * per
+        if copies != args.copies:
+            print(f"Copies: {args.copies} -> {copies} (full sheets of {per})")
+    deck.write_text(f"{copies} {front_png.name} // {back_png.name}\n",
                     encoding="utf-8")
     print(f"Deck: {deck} -> mtg_deck_images.py")
     return mdi.main([str(deck), *passthrough])
