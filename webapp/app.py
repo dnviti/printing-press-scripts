@@ -11,7 +11,8 @@ Accesso solo su invito: al primo avvio viene creato l'amministratore
 
 Variabili d'ambiente:
   DATA_DIR        cartella persistente (database e lavori), default /data
-  SECRET_KEY      chiave dei cookie di sessione (obbligatoria in produzione)
+  SECRET_KEY      chiave dei cookie di sessione (vuota: generata e salvata in
+                  DATA_DIR/secret_key al primo avvio)
   ADMIN_EMAIL     email dell'amministratore creato al primo avvio
   ADMIN_PASSWORD  sua password iniziale (cambio obbligatorio al primo accesso)
   RETENTION_DAYS  giorni dopo cui i lavori vengono cancellati (default 7)
@@ -61,10 +62,29 @@ app = FastAPI(title="Printing Press", docs_url=None, redoc_url=None, openapi_url
 templates = Jinja2Templates(directory=str(HERE / "templates"))
 app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 
-_secret = os.environ.get("SECRET_KEY")
-if not _secret:
-    print("[warn] SECRET_KEY not set: sessions reset at every restart", flush=True)
-    _secret = secrets.token_urlsafe(48)
+def _load_secret() -> str:
+    """SECRET_KEY dall'ambiente, altrimenti una chiave casuale salvata (0600)
+    nel volume dati, così le sessioni sopravvivono ai riavvii."""
+    env = os.environ.get("SECRET_KEY")
+    if env:
+        return env
+    path = DATA_DIR / "secret_key"
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if path.is_file():
+            return path.read_text().strip()
+        key = secrets.token_urlsafe(48)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(key)
+        return key
+    except OSError as e:
+        print(f"[warn] cannot persist the session key ({e}): sessions reset at "
+              f"every restart", flush=True)
+        return secrets.token_urlsafe(48)
+
+
+_secret = _load_secret()
 app.add_middleware(SessionMiddleware, secret_key=_secret, session_cookie="pp_session",
                    max_age=14 * 24 * 3600, same_site="lax",
                    https_only=os.environ.get("COOKIE_SECURE", "1") == "1")
