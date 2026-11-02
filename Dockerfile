@@ -12,8 +12,7 @@ RUN pip install --no-cache-dir -r webapp/requirements.txt
 COPY mtg_deck_images.py mtg_custom_card.py ./
 COPY webapp/ webapp/
 
-RUN useradd --uid 10001 --create-home app && mkdir -p /data && chown app /data
-USER app
+RUN mkdir -p /data
 
 ENV DATA_DIR=/data PYTHONUNBUFFERED=1 PORT=8080
 EXPOSE 8080
