@@ -293,7 +293,7 @@ per il fronte/retro) e si scarica il PDF. Nessun prezzo: il PDF è generato con
   (validi 7 giorni, monouso), disattiva, promuove o elimina gli utenti.
 * Dati in `DATA_DIR` (default `/data`, volume persistente): database SQLite e
   lavori, cancellati dopo `RETENTION_DAYS` giorni (default 7).
-* `SECRET_KEY` firma i cookie di sessione.
+* `SECRET_KEY` firma i cookie di sessione (se manca viene generata e salvata in `DATA_DIR/secret_key`).
 * Immagine: `ghcr.io/dnviti/printing-press-web`, costruita da
   `.github/workflows/webapp-image.yml` a ogni push su `main` (tag `latest` e
   `sha-<commit>`).
