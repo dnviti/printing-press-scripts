@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Invito · Printing Press{% endblock %}
+{% block content %}
+<section class="card narrow">
+  {% if invalid %}
+    <h1>Invito non valido</h1>
+    <p>Il link è scaduto, è già stato usato oppure è stato revocato. Chiedi un nuovo invito a chi te l'ha mandato.</p>
+  {% else %}
+    <h1>Crea il tuo account</h1>
+    <p class="muted">Sei stato invitato a Printing Press.</p>
+    {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+    <form method="post" action="/invite/{{ token }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if inv.email %}
+        <label>Email <input type="email" value="{{ inv.email }}" disabled></label>
+      {% else %}
+        <label>Email <input type="email" name="email" value="{{ email or '' }}" required autocomplete="username"></label>
+      {% endif %}
+      <label>Nome <input name="name" value="{{ name or '' }}" maxlength="80"></label>
+      <label>Password <small>(almeno 10 caratteri)</small><input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
+      <label>Ripeti la password <input type="password" name="confirm" required minlength="10" autocomplete="new-password"></label>
+      <button class="primary">Crea account</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

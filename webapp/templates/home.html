@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid">
+<section class="card">
+  <h1>Nuovo PDF di stampa</h1>
+  <p class="muted">Carica il fronte della carta (es. l'export PNG di MTGcardBuilder). Il bordo in basso viene ripulito e riscritto con il testo scelto; il retro è quello ufficiale con «NOT FOR SALE», a meno che tu non ne carichi uno tuo.</p>
+  <form method="post" action="/jobs" enctype="multipart/form-data" id="jobform">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Fronte della carta <input type="file" name="front" accept="image/*" required></label>
+    <label>Retro <small>(facoltativo: vuoto = retro ufficiale standard)</small><input type="file" name="back" accept="image/*"></label>
+    <div class="row">
+      <label>Copie <input type="number" name="copies" value="9" min="1" max="900" required></label>
+      <label class="check"><input type="checkbox" name="fill" value="1" checked> Arrotonda a fogli pieni (multipli di 9)</label>
+    </div>
+    <fieldset>
+      <legend>Impaginazione</legend>
+      <label class="check"><input type="radio" name="layout" value="fronts-backs" checked> Prima tutti i fronti, poi tutti i retri (retri da incollare sotto)</label>
+      <label class="check"><input type="radio" name="layout" value="duplex"> Fronte e retro alternati (stampa fronte/retro)</label>
+    </fieldset>
+    <details>
+      <summary>Opzioni avanzate</summary>
+      <div class="row">
+        <label>Testo sul fronte <input name="front_text" value="NOT FOR SALE" maxlength="60"></label>
+        <label>Testo sul retro <input name="back_text" value="NOT FOR SALE" maxlength="60"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="keep_front_border" value="1"> Non toccare il bordo inferiore del fronte</label>
+      <div class="row">
+        <label>Risoluzione
+          <select name="dpi"><option value="1200" selected>1200 dpi (qualità di stampa)</option><option value="600">600 dpi (PDF più leggero)</option><option value="300">300 dpi (bozza)</option></select>
+        </label>
+        <label>Abbondanza (mm) <input type="number" name="bleed" value="1" step="0.1" min="0" max="3"></label>
+        <label>Margine stampante (mm) <input type="number" name="printer_margin" value="4" step="0.5" min="0" max="15"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="cut_lines" value="1" checked> Linee di taglio</label>
+    </details>
+    <button class="primary" id="go">Genera PDF</button>
+  </form>
+</section>
+<section class="card">
+  <h2>I tuoi lavori</h2>
+  {% if jobs %}
+  <ul class="jobs">
+    {% for j in jobs %}
+    <li><a href="/jobs/{{ j.id }}">{{ j.title }}</a>
+      <span class="badge {{ j.status }}">{{ {'queued':'in coda','running':'in corso','done':'pronto','failed':'errore'}[j.status] }}</span>
+      <small class="muted">{{ j.created_at[:16].replace('T',' ') }} UTC</small></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">Nessun lavoro ancora.</p>{% endif %}
+  <p class="muted small">I PDF restano disponibili per {{ retention }} giorni.</p>
+</section>
+</div>
+<script>
+document.getElementById('jobform').addEventListener('submit', function () {
+  var b = document.getElementById('go'); b.disabled = true; b.textContent = 'Caricamento…';
+});
+</script>
+{% endblock %}

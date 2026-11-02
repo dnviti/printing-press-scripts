@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Accedi · Printing Press{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Accedi</h1>
+  <p class="muted">L'accesso è solo su invito.</p>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Email <input type="email" name="email" value="{{ email or '' }}" required autofocus autocomplete="username"></label>
+    <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="primary">Accedi</button>
+  </form>
+</section>
+{% endblock %}

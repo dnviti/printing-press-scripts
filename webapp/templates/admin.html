@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Utenti · Printing Press{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Inviti</h1>
+  {% if new_link %}
+  <div class="flash ok">Link di invito creato (valido 7 giorni, utilizzabile una volta; non verrà mostrato di nuovo):
+    <input class="copy" value="{{ new_link }}" readonly onclick="this.select()"></div>
+  {% endif %}
+  <form method="post" action="/admin/invites" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Email <small>(facoltativa: blocca l'invito su questa email)</small><input type="email" name="email"></label>
+    <label>Nota <input name="note" maxlength="120" placeholder="es. Mario, negozio"></label>
+    <label class="check"><input type="checkbox" name="is_admin" value="1"> Amministratore</label>
+    <button class="primary">Crea invito</button>
+  </form>
+  {% if invites %}
+  <table>
+    <tr><th>Creato</th><th>Per</th><th>Stato</th><th></th></tr>
+    {% for i in invites %}
+    <tr>
+      <td>{{ i.created_at[:16].replace('T',' ') }}</td>
+      <td>{{ i.email or 'chiunque' }}{% if i.note %} · {{ i.note }}{% endif %}{% if i.is_admin %} · admin{% endif %}</td>
+      <td>{% if i.used_at %}usato da {{ i.used_email or '—' }}{% elif i.revoked %}revocato{% elif i.expires_at < now %}scaduto{% else %}attivo fino al {{ i.expires_at[:10] }}{% endif %}</td>
+      <td>{% if not i.used_at and not i.revoked and i.expires_at >= now %}
+        <form method="post" action="/admin/invites/{{ i.id }}/revoke" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link danger">Revoca</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+<section class="card">
+  <h1>Utenti</h1>
+  <table>
+    <tr><th>Email</th><th>Nome</th><th>Ruolo</th><th>Lavori</th><th>Ultimo accesso</th><th></th></tr>
+    {% for u in users %}
+    <tr class="{{ '' if u.active else 'off' }}">
+      <td>{{ u.email }}</td><td>{{ u.name }}</td>
+      <td>{{ 'admin' if u.is_admin else 'utente' }}{% if not u.active %} · disattivato{% endif %}</td>
+      <td>{{ u.jobs }}</td>
+      <td>{{ (u.last_login or '')[:16].replace('T',' ') }}</td>
+      <td>{% if u.id != user.id %}
+        <form method="post" action="/admin/users/{{ u.id }}" class="inline actions">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {% if u.active %}<button class="link" name="action" value="disable">Disattiva</button>{% else %}<button class="link" name="action" value="enable">Riattiva</button>{% endif %}
+          {% if u.is_admin %}<button class="link" name="action" value="demote">Togli admin</button>{% else %}<button class="link" name="action" value="promote">Rendi admin</button>{% endif %}
+          <button class="link" name="action" value="reset" onclick="return confirm('Generare una password temporanea?')">Reimposta password</button>
+          <button class="link danger" name="action" value="delete" onclick="return confirm('Eliminare l\'utente e i suoi lavori?')">Elimina</button>
+        </form>{% else %}<small class="muted">sei tu</small>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}
