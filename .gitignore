@@ -11,3 +11,10 @@
 !/*.bat
 !README.md
 !/*.md
+
+# webapp (generatore web dei PDF) e build del container
+!/Dockerfile
+!/.dockerignore
+!/.github/
+!/webapp/
+/webapp/**/__pycache__/

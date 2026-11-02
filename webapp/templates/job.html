@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ job.title }} · Printing Press{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ job.title }}</h1>
+  <p class="muted">{{ job.params.final_copies }} carte · {{ job.sheets }} fogli di fronti + {{ job.sheets }} di retri ·
+    {{ 'fronte/retro alternati' if job.params.duplex else 'prima i fronti, poi i retri' }} · {{ job.params.dpi }} dpi ·
+    retro {{ 'personalizzato' if job.params.custom_back else 'ufficiale standard' }}</p>
+  <div id="state" class="state {{ job.status }}"></div>
+  <p id="download" {% if job.status != 'done' %}hidden{% endif %}>
+    <a class="button primary" href="/jobs/{{ job.id }}/pdf">Scarica {{ job.pdf_name or 'PDF' }}</a>
+  </p>
+  <div class="previews" id="previews" {% if job.status != 'done' %}hidden{% endif %}>
+    <figure><img data-src="/jobs/{{ job.id }}/preview/front" alt="Fronte"><figcaption>Fronte</figcaption></figure>
+    <figure><img data-src="/jobs/{{ job.id }}/preview/back" alt="Retro"><figcaption>Retro</figcaption></figure>
+  </div>
+  <details {% if job.status == 'failed' %}open{% endif %}><summary>Registro</summary><pre id="log">{{ job.log }}</pre></details>
+  <form method="post" action="/jobs/{{ job.id }}/delete" class="inline" onsubmit="return confirm('Eliminare questo lavoro e il suo PDF?')">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link danger">Elimina lavoro</button>
+  </form>
+  <a href="/">← Torna ai lavori</a>
+</section>
+<script>
+(function () {
+  var labels = {queued: 'In coda', running: 'Generazione in corso… può richiedere qualche minuto, lascia aperta la pagina.', done: 'PDF pronto.', failed: 'Generazione non riuscita: guarda il registro.'};
+  var state = document.getElementById('state'), log = document.getElementById('log');
+  function show(s) {
+    state.className = 'state ' + s.status;
+    state.textContent = labels[s.status] + (s.status === 'queued' && s.position ? ' (posizione ' + s.position + ')' : '');
+    log.textContent = s.log;
+    if (s.status === 'done') {
+      document.getElementById('download').hidden = false;
+      document.getElementById('previews').hidden = false;
+      document.querySelectorAll('img[data-src]').forEach(function (i) { i.src = i.dataset.src; });
+    }
+    return s.status === 'queued' || s.status === 'running';
+  }
+  function poll() {
+    fetch('/jobs/{{ job.id }}/status', {credentials: 'same-origin'}).then(function (r) { return r.json(); })
+      .then(function (s) { if (show(s)) setTimeout(poll, 2500); })
+      .catch(function () { setTimeout(poll, 5000); });
+  }
+  show({status: '{{ job.status }}', log: log.textContent, position: {{ job.position or 0 }}}) && setTimeout(poll, 1500);
+})();
+</script>
+{% endblock %}

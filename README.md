@@ -278,3 +278,30 @@ The script is safe to re-run: photos that already live in a `Foglio N` folder
 are skipped (so running it again on the same folder does nothing), an existing
 `Foglio N` folder is only rebuilt with `--overwrite`, and photos are copied,
 not moved (unless `--move`).
+
+## Webapp: generatore web dei PDF delle carte custom (`webapp/`)
+
+Interfaccia web di `mtg_custom_card.py`: si carica il fronte (e, se si vuole, un
+retro; altrimenti il retro ufficiale standard in `webapp/assets/`), si scelgono
+copie e impaginazione (prima tutti i fronti poi tutti i retri, oppure alternati
+per il fronte/retro) e si scarica il PDF. Nessun prezzo: il PDF è generato con
+`--no-price-label` e le righe del registro sui prezzi non vengono mostrate.
+
+* Accesso solo su invito: al primo avvio viene creato l'amministratore
+  (`ADMIN_EMAIL` / `ADMIN_PASSWORD`, cambio password obbligatorio al primo
+  accesso); dalla pagina **Utenti** l'amministratore crea i link di invito
+  (validi 7 giorni, monouso), disattiva, promuove o elimina gli utenti.
+* Dati in `DATA_DIR` (default `/data`, volume persistente): database SQLite e
+  lavori, cancellati dopo `RETENTION_DAYS` giorni (default 7).
+* `SECRET_KEY` firma i cookie di sessione.
+* Immagine: `ghcr.io/dnviti/printing-press-web`, costruita da
+  `.github/workflows/webapp-image.yml` a ogni push su `main` (tag `latest` e
+  `sha-<commit>`).
+
+In locale:
+
+```
+pip install -r webapp/requirements.txt
+DATA_DIR=./data COOKIE_SECURE=0 SECRET_KEY=dev ADMIN_EMAIL=me@example.com \
+  ADMIN_PASSWORD=cambiami123 uvicorn webapp.app:app --port 8080
+```

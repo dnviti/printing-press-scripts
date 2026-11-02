@@ -1,0 +1,5 @@
+*
+!mtg_deck_images.py
+!mtg_custom_card.py
+!webapp/
+webapp/**/__pycache__
